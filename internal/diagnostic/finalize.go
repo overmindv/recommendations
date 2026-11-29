@@ -5,23 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 )
-
-const assessmentSQL = `
-	SELECT p.task_id::text,p.version_id::text,p.topic_id::text,
-	       o.submission_id::text,o.event_id::text,o.correction_version,o.verdict,o.graded_at
-	FROM unnest($2::uuid[], $3::uuid[], $4::uuid[]) WITH ORDINALITY AS p(task_id, version_id, topic_id, position)
-	JOIN LATERAL (
-	    SELECT submission_id, event_id, correction_version, verdict, graded_at
-	    FROM learning_task_outcomes
-	    WHERE learner_id=$1 AND task_id=p.task_id AND task_version_id=p.version_id
-	      AND evidence_kind='independent' AND p.topic_id=ANY(topic_ids)
-	      AND graded_at >= $5 AND graded_at < $6 AND graded_at <= statement_timestamp()
-	    ORDER BY graded_at, submission_id LIMIT 1
-	) AS o ON true
-	ORDER BY p.position`
 
 func assessments(ctx context.Context, tx pgx.Tx, actor string, session Session) ([]AssessedTask, error) {
 	if len(session.Tasks) == 0 {
@@ -31,7 +20,60 @@ func assessments(ctx context.Context, tx pgx.Tx, actor string, session Session) 
 	for _, task := range session.Tasks {
 		tasks, versions, topics = append(tasks, task.TaskID), append(versions, task.VersionID), append(topics, task.TopicID)
 	}
-	rows, err := tx.Query(ctx, assessmentSQL, actor, tasks, versions, topics, session.StartedAt, session.ExpiresAt)
+	pValues := pg.SELECT(
+		pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(tasks)).AS("uuid[]"))).AS("task_id"),
+		pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(versions)).AS("uuid[]"))).AS("version_id"),
+		pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(topics)).AS("uuid[]"))).AS("topic_id"),
+	).AsTable("p_values")
+	p := pg.LATERAL(
+		pg.SELECT(
+			pg.StringColumn("task_id").From(pValues).AS("task_id"),
+			pg.StringColumn("version_id").From(pValues).AS("version_id"),
+			pg.StringColumn("topic_id").From(pValues).AS("topic_id"),
+			pg.ROW_NUMBER().OVER().AS("position"),
+		).
+			FROM(pValues),
+	).
+		AS("p")
+	learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+	o := pg.LATERAL(
+		pg.SELECT(
+			learningTaskOutcomes.SubmissionID.AS("submission_id"),
+			learningTaskOutcomes.EventID.AS("event_id"),
+			learningTaskOutcomes.CorrectionVersion.AS("correction_version"),
+			learningTaskOutcomes.Verdict.AS("verdict"),
+			learningTaskOutcomes.GradedAt.AS("graded_at"),
+		).
+			FROM(learningTaskOutcomes).
+			WHERE(
+				pg.AND(
+					learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(actor))),
+					learningTaskOutcomes.TaskID.EQ(pg.StringColumn("task_id").From(p)),
+					learningTaskOutcomes.TaskVersionID.EQ(pg.StringColumn("version_id").From(p)),
+					learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+					pg.StringColumn("topic_id").From(p).EQ(pg.ANY(learningTaskOutcomes.TopicIds)),
+					learningTaskOutcomes.GradedAt.GT_EQ(pg.TimestampzExp(db.Param(session.StartedAt))),
+					learningTaskOutcomes.GradedAt.LT(pg.TimestampzExp(db.Param(session.ExpiresAt))),
+					learningTaskOutcomes.GradedAt.LT_EQ(db.StatementTimestamp()),
+				),
+			).
+			ORDER_BY(learningTaskOutcomes.GradedAt.ASC(), learningTaskOutcomes.SubmissionID.ASC()).
+			LIMIT(1),
+	).
+		AS("o")
+	stmt := pg.SELECT(
+		pg.CAST(pg.StringColumn("task_id").From(p)).AS_TEXT(),
+		pg.CAST(pg.StringColumn("version_id").From(p)).AS_TEXT(),
+		pg.CAST(pg.StringColumn("topic_id").From(p)).AS_TEXT(),
+		pg.CAST(pg.StringColumn("submission_id").From(o)).AS_TEXT(),
+		pg.CAST(pg.StringColumn("event_id").From(o)).AS_TEXT(),
+		pg.IntegerColumn("correction_version").From(o),
+		pg.StringColumn("verdict").From(o),
+		pg.TimestampzColumn("graded_at").From(o),
+	).
+		FROM(p.INNER_JOIN(o, pg.RawBool("TRUE"))).
+		ORDER_BY(pg.IntegerColumn("position").From(p).ASC())
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +93,7 @@ func (p *Postgres) finalize(ctx context.Context, goal learnergoals.Goal, session
 			return err
 		}
 		var err error
-		session, err = readSession(tx.QueryRow(ctx, sessionSQL+" FOR UPDATE OF s", goal.UserID, goal.ID, goal.Version))
+		session, err = readSession(db.QueryRow(ctx, tx, sessionStatement(goal, true)))
 		if err != nil {
 			return err
 		}
@@ -74,9 +116,12 @@ func (p *Postgres) finalize(ctx context.Context, goal learnergoals.Goal, session
 		if err != nil {
 			return fmt.Errorf("encode diagnostic report: %w", err)
 		}
-		if err := tx.QueryRow(ctx, `
-			UPDATE diagnostic_sessions SET status='finalized', report=$2, finalized_at=statement_timestamp()
-			WHERE id=$1 RETURNING finalized_at`, session.ID, payload).Scan(&session.FinalizedAt); err != nil {
+		diagnosticSessions2 := table.DiagnosticSessions.FromSchema("")
+		stmt2 := diagnosticSessions2.UPDATE(diagnosticSessions2.Status, diagnosticSessions2.Report, diagnosticSessions2.FinalizedAt).
+			SET(pg.RawString("'finalized'"), db.Param(payload), db.StatementTimestamp()).
+			WHERE(diagnosticSessions2.ID.EQ(pg.StringExp(db.Param(session.ID)))).
+			RETURNING(diagnosticSessions2.FinalizedAt)
+		if err := db.QueryRow(ctx, tx, stmt2).Scan(&session.FinalizedAt); err != nil {
 			return err
 		}
 		session.Status = Finalized
