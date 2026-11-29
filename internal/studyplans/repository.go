@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	completionqueue "github.com/overmindv/recommendations/internal/completion/queue"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -100,14 +103,23 @@ func (p *Postgres) save(ctx context.Context, actor, goal string, input Generatio
 			return draftErr
 		}
 		digest := input.digest()
-		if _, headErr := tx.Exec(ctx, `
-			INSERT INTO study_plan_heads (goal_id,version) VALUES ($1,$2)
-			ON CONFLICT (goal_id) DO UPDATE SET version=EXCLUDED.version`, goal, version); headErr != nil {
+		studyPlanHeads := table.StudyPlanHeads.FromSchema("")
+		stmt := studyPlanHeads.INSERT(studyPlanHeads.GoalID, studyPlanHeads.Version).
+			VALUES(goal, version).
+			ON_CONFLICT(studyPlanHeads.GoalID).
+			DO_UPDATE(pg.SET(studyPlanHeads.Version.SET(studyPlanHeads.EXCLUDED.Version)))
+		if _, headErr := db.ExecStmt(ctx, tx, stmt); headErr != nil {
 			return headErr
 		}
-		if _, requestErr := tx.Exec(ctx, `
-			INSERT INTO study_plan_requests (goal_id,request_id,payload_hash,plan_version) VALUES ($1,$2,$3,$4)`,
-			goal, input.RequestID, digest[:], version); requestErr != nil {
+		studyPlanRequests := table.StudyPlanRequests.FromSchema("")
+		stmt2 := studyPlanRequests.INSERT(
+			studyPlanRequests.GoalID,
+			studyPlanRequests.RequestID,
+			studyPlanRequests.PayloadHash,
+			studyPlanRequests.PlanVersion,
+		).
+			VALUES(goal, input.RequestID, digest[:], version)
+		if _, requestErr := db.ExecStmt(ctx, tx, stmt2); requestErr != nil {
 			return requestErr
 		}
 		current.PlanVersion = version
@@ -179,20 +191,45 @@ func checkExpected(source Sources, input Generation) error {
 	return nil
 }
 
-const sourcesSQL = `
-		SELECT g.version,a.version,COALESCE(h.version,0),g.target_topics,g.preferences,g.active,
-		       a.timezone,COALESCE(to_char(g.deadline,'YYYY-MM-DD'),''),a.weekly_minutes,g.weekly_minutes,
-		       (SELECT COALESCE(sum(other.weekly_minutes),0) FROM learner_goals AS other
-		        WHERE other.user_id=g.user_id AND other.active AND other.id<>g.id),
-		       COALESCE(f.revision,0),f.paused_at,COALESCE(f.budget_from_plan,0),COALESCE(f.budget_goal_version,0),
-		       g.template_version
-		FROM learner_goals AS g JOIN learner_availability AS a ON a.user_id=g.user_id
-		LEFT JOIN study_plan_heads AS h ON h.goal_id=g.id
-		LEFT JOIN study_plan_feedback_state AS f ON f.goal_id=g.id
-		WHERE g.id=$1 AND g.user_id=$2`
+func sourcesStatement(actor, goal string) pg.SelectStatement {
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	learnerAvailability := table.LearnerAvailability.FromSchema("").AS("a")
+	studyPlanHeads := table.StudyPlanHeads.FromSchema("").AS("h")
+	studyPlanFeedbackState := table.StudyPlanFeedbackState.FromSchema("").AS("f")
+	other := table.LearnerGoals.FromSchema("").AS("other")
+
+	return pg.SELECT(
+		learnerGoals.Version,
+		learnerAvailability.Version,
+		pg.COALESCE(studyPlanHeads.Version, pg.RawInt("0")),
+		learnerGoals.TargetTopics,
+		learnerGoals.Preferences,
+		learnerGoals.Active,
+		learnerAvailability.Timezone,
+		pg.COALESCE(pg.TO_CHAR(learnerGoals.Deadline, pg.RawString("'YYYY-MM-DD'")), pg.RawString("''")),
+		learnerAvailability.WeeklyMinutes,
+		learnerGoals.WeeklyMinutes,
+		pg.WRAP(
+			pg.SELECT(pg.COALESCE(pg.SUM(other.WeeklyMinutes), pg.RawInt("0"))).
+				FROM(other).
+				WHERE(pg.AND(other.UserID.EQ(learnerGoals.UserID), other.Active, other.ID.NOT_EQ(learnerGoals.ID))),
+		),
+		pg.COALESCE(studyPlanFeedbackState.Revision, pg.RawInt("0")),
+		studyPlanFeedbackState.PausedAt,
+		pg.COALESCE(studyPlanFeedbackState.BudgetFromPlan, pg.RawInt("0")),
+		pg.COALESCE(studyPlanFeedbackState.BudgetGoalVersion, pg.RawInt("0")),
+		learnerGoals.TemplateVersion,
+	).
+		FROM(
+			learnerGoals.INNER_JOIN(learnerAvailability, learnerAvailability.UserID.EQ(learnerGoals.UserID)).
+				LEFT_JOIN(studyPlanHeads, studyPlanHeads.GoalID.EQ(learnerGoals.ID)).
+				LEFT_JOIN(studyPlanFeedbackState, studyPlanFeedbackState.GoalID.EQ(learnerGoals.ID)),
+		).
+		WHERE(pg.AND(learnerGoals.ID.EQ(pg.StringExp(db.Param(goal))), learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor)))))
+}
 
 func readSources(ctx context.Context, tx pgx.Tx, actor, goal string) (Sources, error) {
-	return scanSources(tx.QueryRow(ctx, sourcesSQL, goal, actor), actor)
+	return scanSources(db.QueryRow(ctx, tx, sourcesStatement(actor, goal)), actor)
 }
 
 func scanSources(row pgx.Row, actor string) (Sources, error) {
@@ -219,7 +256,12 @@ func scanSources(row pgx.Row, actor string) (Sources, error) {
 
 func lockPlanGoal(ctx context.Context, tx pgx.Tx, actor, goal string) error {
 	var found bool
-	err := tx.QueryRow(ctx, "SELECT true FROM learner_goals WHERE id=$1 AND user_id=$2 FOR UPDATE", goal, actor).Scan(&found)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := pg.SELECT(pg.RawBool("TRUE")).
+		FROM(learnerGoals).
+		WHERE(pg.AND(learnerGoals.ID.EQ(pg.StringExp(db.Param(goal))), learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))))).
+		FOR(pg.UPDATE())
+	err := db.QueryRow(ctx, tx, stmt).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -230,8 +272,16 @@ func lockPlanGoal(ctx context.Context, tx pgx.Tx, actor, goal string) error {
 func readReplay(ctx context.Context, tx pgx.Tx, goal string, input Generation, source Sources) (*View, error) {
 	var version int64
 	var savedHash []byte
-	err := tx.QueryRow(ctx, `SELECT plan_version,payload_hash FROM study_plan_requests WHERE goal_id=$1 AND request_id=$2`,
-		goal, input.RequestID).Scan(&version, &savedHash)
+	studyPlanRequests := table.StudyPlanRequests.FromSchema("")
+	stmt := pg.SELECT(studyPlanRequests.PlanVersion, studyPlanRequests.PayloadHash).
+		FROM(studyPlanRequests).
+		WHERE(
+			pg.AND(
+				studyPlanRequests.GoalID.EQ(pg.StringExp(db.Param(goal))),
+				studyPlanRequests.RequestID.EQ(pg.StringExp(db.Param(input.RequestID))),
+			),
+		)
+	err := db.QueryRow(ctx, tx, stmt).Scan(&version, &savedHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

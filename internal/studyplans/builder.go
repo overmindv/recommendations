@@ -6,8 +6,10 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
 	"github.com/overmindv/recommendations/internal/mastery"
 	"github.com/overmindv/recommendations/internal/observability"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -84,7 +86,8 @@ func (b *ProjectedBuilder) inputs(ctx context.Context, actor, goal string, sourc
 				return ErrProjectionStale
 			}
 		}
-		if err := tx.QueryRow(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
+		stmt := pg.SELECT(db.StatementTimestamp())
+		if err := db.QueryRow(ctx, tx, stmt).Scan(&now); err != nil {
 			return err
 		}
 		var err error

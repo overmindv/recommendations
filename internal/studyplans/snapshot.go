@@ -9,7 +9,10 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 	"github.com/overmindv/recommendations/internal/planner"
 	"github.com/overmindv/recommendations/internal/ranking"
@@ -42,22 +45,51 @@ func saveDraft(ctx context.Context, tx pgx.Tx, goal string, version int64, sourc
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO study_plan_versions (goal_id,version,goal_version,availability_version,reserved_minutes,target_topics,
-		    planner_version,ranking_algorithm,policy_version,ranking_policy,evidence_watermark,evidence_policy,calendar,scope_topics)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14::uuid[],'{}'))`,
-		goal, version, source.GoalVersion, source.AvailabilityVersion, source.Budget.ReservedMinutes, source.TargetTopics,
-		draft.Plan.Version, draft.Plan.RankingAlgorithm, draft.Plan.RankingPolicy.Version, policy, draft.EvidenceWatermark[:], evidencePolicy, cal,
-		draft.ScopeTopics)
+	studyPlanVersions := table.StudyPlanVersions.FromSchema("")
+	stmt := studyPlanVersions.INSERT(
+		studyPlanVersions.GoalID,
+		studyPlanVersions.Version,
+		studyPlanVersions.GoalVersion,
+		studyPlanVersions.AvailabilityVersion,
+		studyPlanVersions.ReservedMinutes,
+		studyPlanVersions.TargetTopics,
+		studyPlanVersions.PlannerVersion,
+		studyPlanVersions.RankingAlgorithm,
+		studyPlanVersions.PolicyVersion,
+		studyPlanVersions.RankingPolicy,
+		studyPlanVersions.EvidenceWatermark,
+		studyPlanVersions.EvidencePolicy,
+		studyPlanVersions.Calendar,
+		studyPlanVersions.ScopeTopics,
+	).
+		VALUES(
+			goal,
+			version,
+			source.GoalVersion,
+			source.AvailabilityVersion,
+			source.Budget.ReservedMinutes,
+			source.TargetTopics,
+			draft.Plan.Version,
+			draft.Plan.RankingAlgorithm,
+			draft.Plan.RankingPolicy.Version,
+			policy,
+			draft.EvidenceWatermark[:],
+			evidencePolicy,
+			cal,
+			pg.COALESCE(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(draft.ScopeTopics)).AS("uuid[]")), pg.RawString("'{}'")),
+		)
+	_, err = db.ExecStmt(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
 	if len(rows) == 0 {
 		return nil
 	}
-	count, err := tx.CopyFrom(ctx, pgx.Identifier{"study_plan_items"}, []string{
-		"goal_id", "plan_version", "ordinal", "week_number", "topic_id", "resource_id", "resource_version_id",
-		"kind", "stage", "estimated_minutes", "score", "score_components", "requires_checks", "superseded",
+	items := table.StudyPlanItems.FromSchema("")
+	count, err := db.CopyFrom(ctx, tx, items, pg.ColumnList{
+		items.GoalID, items.PlanVersion, items.Ordinal, items.WeekNumber, items.TopicID, items.ResourceID,
+		items.ResourceVersionID, items.Kind, items.Stage, items.EstimatedMinutes, items.Score,
+		items.ScoreComponents, items.RequiresChecks, items.Superseded,
 	}, pgx.CopyFromRows(rows))
 	if err != nil {
 		return err
@@ -157,10 +189,27 @@ func readView(ctx context.Context, tx pgx.Tx, goal string, version int64, source
 	var rawPolicy, rawEvidencePolicy, rawCal, watermark []byte
 	var reserved int
 	var now time.Time
-	err := tx.QueryRow(ctx, `
-		SELECT goal_version,availability_version,reserved_minutes,target_topics,planner_version,ranking_algorithm,
-		       ranking_policy,evidence_watermark,evidence_policy,calendar,created_at,statement_timestamp(),scope_topics
-		FROM study_plan_versions WHERE goal_id=$1 AND version=$2`, goal, version).
+	studyPlanVersions := table.StudyPlanVersions.FromSchema("")
+	stmt := pg.SELECT(
+		studyPlanVersions.GoalVersion,
+		studyPlanVersions.AvailabilityVersion,
+		studyPlanVersions.ReservedMinutes,
+		studyPlanVersions.TargetTopics,
+		studyPlanVersions.PlannerVersion,
+		studyPlanVersions.RankingAlgorithm,
+		studyPlanVersions.RankingPolicy,
+		studyPlanVersions.EvidenceWatermark,
+		studyPlanVersions.EvidencePolicy,
+		studyPlanVersions.Calendar,
+		studyPlanVersions.CreatedAt,
+		db.StatementTimestamp(),
+		studyPlanVersions.ScopeTopics,
+	).
+		FROM(studyPlanVersions).
+		WHERE(
+			pg.AND(studyPlanVersions.GoalID.EQ(pg.StringExp(db.Param(goal))), studyPlanVersions.Version.EQ(pg.IntExp(db.Param(version)))),
+		)
+	err := db.QueryRow(ctx, tx, stmt).
 		Scan(&view.GoalVersion, &view.AvailabilityVersion, &reserved, &view.TargetTopics, &view.PlannerVersion, &view.RankingAlgorithm,
 			&rawPolicy, &watermark, &rawEvidencePolicy, &rawCal, &view.CreatedAt, &now, &view.scopeTopics)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -210,9 +259,17 @@ func readView(ctx context.Context, tx pgx.Tx, goal string, version int64, source
 }
 
 func readSkippedSteps(ctx context.Context, tx pgx.Tx, view *View) error {
-	rows, err := tx.Query(ctx, `
-		SELECT ordinal FROM study_plan_feedback WHERE goal_id=$1 AND plan_version=$2 AND action='skip'`,
-		view.GoalID, view.Version)
+	studyPlanFeedback := table.StudyPlanFeedback.FromSchema("")
+	stmt := pg.SELECT(studyPlanFeedback.Ordinal).
+		FROM(studyPlanFeedback).
+		WHERE(
+			pg.AND(
+				studyPlanFeedback.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+				studyPlanFeedback.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+				studyPlanFeedback.Action.EQ(pg.RawString("'skip'")),
+			),
+		)
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -233,27 +290,102 @@ func readSkippedSteps(ctx context.Context, tx pgx.Tx, view *View) error {
 }
 
 func readItems(ctx context.Context, tx pgx.Tx, actor string, view *View) error {
-	rows, err := tx.Query(ctx, `
-		SELECT i.ordinal,i.week_number,i.topic_id::text,i.resource_id::text,i.resource_version_id::text,
-		       i.kind,i.stage,i.estimated_minutes,i.score,i.score_components,i.requires_checks,i.superseded,
-		       COALESCE(a.started_at,a.completed_at),a.completed_at,COALESCE(i.evidence_since,$4::timestamptz),p.ordinal IS NOT NULL,
-		       CASE WHEN valid.current THEN proof.verdict END,
-		       CASE WHEN valid.current THEN proof.graded_at END
-		FROM study_plan_items AS i
-		LEFT JOIN study_plan_activity AS a USING (goal_id,plan_version,ordinal)
-		LEFT JOIN study_plan_assessments AS p USING (goal_id,plan_version,ordinal)
-		LEFT JOIN LATERAL (
-		    SELECT submission_id,event_id,correction_version,graded_at,verdict,task_version_id,topic_ids
-		    FROM learning_task_outcomes
-		    WHERE p.submission_id IS NOT NULL AND learner_id=$3 AND task_id=i.resource_id
-		      AND evidence_kind='independent' AND graded_at <= statement_timestamp()
-		    ORDER BY graded_at,submission_id LIMIT 1
-		) AS proof ON proof.submission_id=p.submission_id AND proof.task_version_id=i.resource_version_id
-		    AND i.topic_id=ANY(proof.topic_ids) AND proof.graded_at >= COALESCE(i.evidence_since,$4::timestamptz)
-		CROSS JOIN LATERAL (
-		    SELECT i.superseded OR (p.event_id=proof.event_id AND p.correction_version=proof.correction_version) AS current
-		) AS valid
-		WHERE i.goal_id=$1 AND i.plan_version=$2 ORDER BY i.ordinal`, view.GoalID, view.Version, actor, view.CreatedAt)
+	studyPlanItems := table.StudyPlanItems.FromSchema("").AS("i")
+	studyPlanActivity := table.StudyPlanActivity.FromSchema("").AS("a")
+	studyPlanAssessments := table.StudyPlanAssessments.FromSchema("").AS("p")
+	learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+	proof := pg.LATERAL(
+		pg.SELECT(
+			learningTaskOutcomes.SubmissionID.AS("submission_id"),
+			learningTaskOutcomes.EventID.AS("event_id"),
+			learningTaskOutcomes.CorrectionVersion.AS("correction_version"),
+			learningTaskOutcomes.GradedAt.AS("graded_at"),
+			learningTaskOutcomes.Verdict.AS("verdict"),
+			learningTaskOutcomes.TaskVersionID.AS("task_version_id"),
+			learningTaskOutcomes.TopicIds.AS("topic_ids"),
+		).
+			FROM(learningTaskOutcomes).
+			WHERE(
+				pg.AND(
+					studyPlanAssessments.SubmissionID.IS_NOT_NULL(),
+					learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(actor))),
+					learningTaskOutcomes.TaskID.EQ(studyPlanItems.ResourceID),
+					learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+					learningTaskOutcomes.GradedAt.LT_EQ(db.StatementTimestamp()),
+				),
+			).
+			ORDER_BY(learningTaskOutcomes.GradedAt.ASC(), learningTaskOutcomes.SubmissionID.ASC()).
+			LIMIT(1),
+	).
+		AS("proof")
+	valid := pg.LATERAL(
+		pg.SELECT(
+			pg.OR(
+				studyPlanItems.Superseded,
+				pg.AND(
+					studyPlanAssessments.EventID.EQ(pg.StringColumn("event_id").From(proof)),
+					studyPlanAssessments.CorrectionVersion.EQ(pg.IntegerColumn("correction_version").From(proof)),
+				),
+			).
+				AS("current"),
+		),
+	).
+		AS("valid")
+	stmt := pg.SELECT(
+		studyPlanItems.Ordinal,
+		studyPlanItems.WeekNumber,
+		pg.CAST(studyPlanItems.TopicID).AS_TEXT(),
+		pg.CAST(studyPlanItems.ResourceID).AS_TEXT(),
+		pg.CAST(studyPlanItems.ResourceVersionID).AS_TEXT(),
+		studyPlanItems.Kind,
+		studyPlanItems.Stage,
+		studyPlanItems.EstimatedMinutes,
+		studyPlanItems.Score,
+		studyPlanItems.ScoreComponents,
+		studyPlanItems.RequiresChecks,
+		studyPlanItems.Superseded,
+		pg.COALESCE(studyPlanActivity.StartedAt, studyPlanActivity.CompletedAt),
+		studyPlanActivity.CompletedAt,
+		pg.COALESCE(studyPlanItems.EvidenceSince, pg.CAST(db.Param(view.CreatedAt)).AS_TIMESTAMPZ()),
+		studyPlanAssessments.Ordinal.IS_NOT_NULL(),
+		pg.CASE().WHEN(pg.BoolColumn("current").From(valid)).THEN(pg.StringColumn("verdict").From(proof)),
+		pg.CASE().WHEN(pg.BoolColumn("current").From(valid)).THEN(pg.TimestampzColumn("graded_at").From(proof)),
+	).
+		FROM(
+			studyPlanItems.LEFT_JOIN(
+				studyPlanActivity,
+				studyPlanItems.GoalID.EQ(studyPlanActivity.GoalID).
+					AND(studyPlanItems.PlanVersion.EQ(studyPlanActivity.PlanVersion)).
+					AND(studyPlanItems.Ordinal.EQ(studyPlanActivity.Ordinal)),
+			).
+				LEFT_JOIN(
+					studyPlanAssessments,
+					studyPlanItems.GoalID.EQ(studyPlanAssessments.GoalID).
+						AND(studyPlanItems.PlanVersion.EQ(studyPlanAssessments.PlanVersion)).
+						AND(studyPlanItems.Ordinal.EQ(studyPlanAssessments.Ordinal)),
+				).
+				LEFT_JOIN(
+					proof,
+					pg.AND(
+						pg.StringColumn("submission_id").From(proof).EQ(studyPlanAssessments.SubmissionID),
+						pg.StringColumn("task_version_id").From(proof).EQ(studyPlanItems.ResourceVersionID),
+						studyPlanItems.TopicID.EQ(pg.ANY(pg.StringArrayColumn("topic_ids").From(proof))),
+						pg.TimestampzColumn("graded_at").From(proof).
+							GT_EQ(
+								pg.TimestampzExp(pg.COALESCE(studyPlanItems.EvidenceSince, pg.CAST(db.Param(view.CreatedAt)).AS_TIMESTAMPZ())),
+							),
+					),
+				).
+				CROSS_JOIN(valid),
+		).
+		WHERE(
+			pg.AND(
+				studyPlanItems.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+				studyPlanItems.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+			),
+		).
+		ORDER_BY(studyPlanItems.Ordinal.ASC())
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
