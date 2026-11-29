@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	completionqueue "github.com/overmindv/recommendations/internal/completion/queue"
 	"github.com/overmindv/recommendations/internal/mastery"
 )
@@ -39,50 +42,6 @@ func NewPostgresWithPlanChanges(pool *pgxpool.Pool, delay time.Duration, baselin
 	return &Postgres{pool: pool, rebuildDelay: delay, baselines: baselines}, nil
 }
 
-const inboxSQL = `
-	INSERT INTO learning_evidence_inbox (source,event_id,fingerprint) VALUES ($1,$2,$3)
-	ON CONFLICT DO NOTHING RETURNING event_id`
-
-const outcomeSQL = `
-	WITH new_event AS (` + inboxSQL + `), applied AS (
-	    INSERT INTO learning_task_outcomes AS o (event_id,submission_id,learner_id,task_id,task_version_id,
-	                                             topic_ids,verdict,evidence_kind,graded_at,correction_version,topic_weights)
-	    SELECT event_id,$4::uuid,$5::uuid,$6::uuid,$7::uuid,$8::uuid[],$9::text,$10::text,$11::timestamptz,$12::bigint,
-	           (SELECT array_agg(t.weight ORDER BY t.topic_id)
-	            FROM resource_projection_checkpoints AS c
-	            JOIN resource_projection_items AS i
-	              ON i.origin = c.origin AND i.generation = c.active_generation
-	             AND i.resource_id = $6::uuid AND i.revision_id = $7::uuid
-	            JOIN resource_projection_topics AS t
-	              ON t.origin = i.origin AND t.generation = i.generation AND t.resource_id = i.resource_id
-	            WHERE c.origin = 'tasks' AND c.active_generation > 0 AND t.topic_id = ANY($8::uuid[])
-	            HAVING count(*) = cardinality($8::uuid[]))
-	    FROM new_event
-	    ON CONFLICT (submission_id) DO UPDATE
-	    SET event_id=EXCLUDED.event_id, verdict=EXCLUDED.verdict, evidence_kind=EXCLUDED.evidence_kind,
-	        graded_at=EXCLUDED.graded_at, correction_version=EXCLUDED.correction_version
-	    WHERE o.correction_version < EXCLUDED.correction_version
-	      AND (o.learner_id,o.task_id,o.task_version_id,o.topic_ids)
-	          = (EXCLUDED.learner_id,EXCLUDED.task_id,EXCLUDED.task_version_id,EXCLUDED.topic_ids)
-	    RETURNING 1
-	)
-	SELECT EXISTS (SELECT 1 FROM new_event), EXISTS (SELECT 1 FROM applied)`
-
-const materialSQL = `
-	WITH new_event AS (` + inboxSQL + `), applied AS (
-	    INSERT INTO learning_material_reads AS r (event_id,learner_id,material_id,revision_id,confirmed_at)
-	    SELECT event_id,$4::uuid,$5::uuid,$6::uuid,$7::timestamptz FROM new_event
-	    ON CONFLICT (learner_id,material_id,revision_id) DO UPDATE
-	    SET event_id=EXCLUDED.event_id, confirmed_at=EXCLUDED.confirmed_at
-	    WHERE (EXCLUDED.confirmed_at,EXCLUDED.event_id) < (r.confirmed_at,r.event_id)
-	    RETURNING 1
-	)
-	SELECT EXISTS (SELECT 1 FROM new_event), EXISTS (SELECT 1 FROM applied)`
-
-const rejectSQL = `
-	INSERT INTO learning_evidence_rejections (topic,partition,message_offset,reason) VALUES ($1,$2,$3,$4)
-	ON CONFLICT DO NOTHING`
-
 func (p *Postgres) apply(ctx context.Context, messages []message) error {
 	if len(messages) < 1 || len(messages) > batchLimit {
 		return errors.New("invalid evidence batch size")
@@ -90,13 +49,22 @@ func (p *Postgres) apply(ctx context.Context, messages []message) error {
 
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		var paused bool
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(paused_until>clock_timestamp(),false) FROM evidence_replay_clock WHERE singleton FOR UPDATE`).Scan(&paused); err != nil {
+		evidenceReplayClock := table.EvidenceReplayClock.FromSchema("")
+		stmt := pg.SELECT(pg.COALESCE(evidenceReplayClock.PausedUntil.GT(db.ClockTimestamp()), pg.RawBool("FALSE"))).
+			FROM(evidenceReplayClock).
+			WHERE(evidenceReplayClock.Singleton).
+			FOR(pg.UPDATE())
+		if err := db.QueryRow(ctx, tx, stmt).Scan(&paused); err != nil {
 			return err
 		}
 		if paused {
 			return errors.New("evidence ingestion paused for replay")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE evidence_replay_clock SET live_revision=live_revision+1 WHERE singleton`); err != nil {
+		evidenceReplayClock2 := table.EvidenceReplayClock.FromSchema("")
+		stmt2 := evidenceReplayClock2.UPDATE(evidenceReplayClock2.LiveRevision).
+			SET(evidenceReplayClock2.LiveRevision.ADD(pg.RawInt("1"))).
+			WHERE(evidenceReplayClock2.Singleton)
+		if _, err := db.ExecStmt(ctx, tx, stmt2); err != nil {
 			return err
 		}
 		checks, changes, err := applyBatch(ctx, tx, messages, p.rebuildDelay > 0 || p.completionChecks)
@@ -154,14 +122,196 @@ func applyBatch(ctx context.Context, tx pgx.Tx, messages []message, collect bool
 	for _, msg := range messages {
 		switch {
 		case msg.reject != "":
-			batch.Queue(rejectSQL, msg.topic, msg.partition, msg.offset, msg.reject)
+			learningEvidenceRejections := table.LearningEvidenceRejections.FromSchema("")
+			stmt := learningEvidenceRejections.INSERT(
+				learningEvidenceRejections.Topic,
+				learningEvidenceRejections.Partition,
+				learningEvidenceRejections.MessageOffset,
+				learningEvidenceRejections.Reason,
+			).
+				VALUES(msg.topic, msg.partition, msg.offset, msg.reject).
+				ON_CONFLICT().
+				DO_NOTHING()
+			db.Queue(batch, stmt)
 		case msg.outcome != nil:
 			p := msg.outcome
-			batch.Queue(outcomeSQL, msg.source, msg.id, msg.fingerprint[:], p.SubmissionID, p.LearnerID, p.TaskID,
-				p.VersionID, p.Topics, p.Verdict, p.kind(), p.GradedAt, p.Correction)
+			learningEvidenceInbox := table.LearningEvidenceInbox.FromSchema("")
+			newEvent := pg.CTE("new_event").
+				AS(
+					learningEvidenceInbox.INSERT(
+						learningEvidenceInbox.Source,
+						learningEvidenceInbox.EventID,
+						learningEvidenceInbox.Fingerprint,
+					).
+						VALUES(msg.source, msg.id, msg.fingerprint[:]).
+						ON_CONFLICT().
+						DO_NOTHING().
+						RETURNING(learningEvidenceInbox.EventID.AS("event_id")),
+				)
+			learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("").AS("o")
+			resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("").AS("c")
+			resourceProjectionItems := table.ResourceProjectionItems.FromSchema("").AS("i")
+			resourceProjectionTopics := table.ResourceProjectionTopics.FromSchema("").AS("t")
+			applied2 := pg.CTE("applied").
+				AS(
+					learningTaskOutcomes.INSERT(
+						learningTaskOutcomes.EventID,
+						learningTaskOutcomes.SubmissionID,
+						learningTaskOutcomes.LearnerID,
+						learningTaskOutcomes.TaskID,
+						learningTaskOutcomes.TaskVersionID,
+						learningTaskOutcomes.TopicIds,
+						learningTaskOutcomes.Verdict,
+						learningTaskOutcomes.EvidenceKind,
+						learningTaskOutcomes.GradedAt,
+						learningTaskOutcomes.CorrectionVersion,
+						learningTaskOutcomes.TopicWeights,
+					).
+						QUERY(
+							pg.SELECT(
+								pg.StringColumn("event_id").From(newEvent),
+								pg.CAST(db.Param(p.SubmissionID)).AS_UUID(),
+								pg.CAST(db.Param(p.LearnerID)).AS_UUID(),
+								pg.CAST(db.Param(p.TaskID)).AS_UUID(),
+								pg.CAST(db.Param(p.VersionID)).AS_UUID(),
+								pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(p.Topics)).AS("uuid[]")),
+								pg.CAST(db.Param(p.Verdict)).AS_TEXT(),
+								pg.CAST(db.Param(p.kind())).AS_TEXT(),
+								pg.CAST(db.Param(p.GradedAt)).AS_TIMESTAMPZ(),
+								pg.CAST(db.Param(p.Correction)).AS_BIGINT(),
+								pg.WRAP(
+									pg.SELECT(
+										pg.CustomExpression(
+											pg.Token("array_agg("),
+											resourceProjectionTopics.Weight,
+											pg.Token("ORDER BY"),
+											resourceProjectionTopics.TopicID,
+											pg.Token(")"),
+										),
+									).
+										FROM(
+											resourceProjectionCheckpoints.INNER_JOIN(
+												resourceProjectionItems,
+												pg.AND(
+													resourceProjectionItems.Origin.EQ(resourceProjectionCheckpoints.Origin),
+													resourceProjectionItems.Generation.EQ(resourceProjectionCheckpoints.ActiveGeneration),
+													resourceProjectionItems.ResourceID.EQ(pg.CAST(db.Param(p.TaskID)).AS_UUID()),
+													resourceProjectionItems.RevisionID.EQ(pg.CAST(db.Param(p.VersionID)).AS_UUID()),
+												),
+											).
+												INNER_JOIN(
+													resourceProjectionTopics,
+													pg.AND(
+														resourceProjectionTopics.Origin.EQ(resourceProjectionItems.Origin),
+														resourceProjectionTopics.Generation.EQ(resourceProjectionItems.Generation),
+														resourceProjectionTopics.ResourceID.EQ(resourceProjectionItems.ResourceID),
+													),
+												),
+										).
+										WHERE(
+											pg.AND(
+												resourceProjectionCheckpoints.Origin.EQ(pg.RawString("'tasks'")),
+												resourceProjectionCheckpoints.ActiveGeneration.GT(pg.RawInt("0")),
+												resourceProjectionTopics.TopicID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(p.Topics)).AS("uuid[]")))),
+											),
+										).
+										HAVING(
+											pg.COUNT(pg.STAR).
+												EQ(pg.CARDINALITY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(p.Topics)).AS("uuid[]")))),
+										),
+								),
+							).
+								FROM(newEvent),
+						).
+						ON_CONFLICT(learningTaskOutcomes.SubmissionID).
+						DO_UPDATE(
+							pg.SET(
+								learningTaskOutcomes.EventID.SET(learningTaskOutcomes.EXCLUDED.EventID),
+								learningTaskOutcomes.Verdict.SET(learningTaskOutcomes.EXCLUDED.Verdict),
+								learningTaskOutcomes.EvidenceKind.SET(learningTaskOutcomes.EXCLUDED.EvidenceKind),
+								learningTaskOutcomes.GradedAt.SET(learningTaskOutcomes.EXCLUDED.GradedAt),
+								learningTaskOutcomes.CorrectionVersion.SET(learningTaskOutcomes.EXCLUDED.CorrectionVersion),
+							).
+								WHERE(
+									pg.AND(
+										learningTaskOutcomes.CorrectionVersion.LT(learningTaskOutcomes.EXCLUDED.CorrectionVersion),
+										pg.ROW(
+											learningTaskOutcomes.LearnerID,
+											learningTaskOutcomes.TaskID,
+											learningTaskOutcomes.TaskVersionID,
+											learningTaskOutcomes.TopicIds,
+										).
+											EQ(
+												pg.ROW(
+													learningTaskOutcomes.EXCLUDED.LearnerID,
+													learningTaskOutcomes.EXCLUDED.TaskID,
+													learningTaskOutcomes.EXCLUDED.TaskVersionID,
+													learningTaskOutcomes.EXCLUDED.TopicIds,
+												),
+											),
+									),
+								),
+						).
+						RETURNING(pg.RawInt("1")),
+				)
+			stmt2 := pg.WITH(newEvent, applied2)(pg.SELECT(
+				pg.EXISTS(pg.SELECT(pg.RawInt("1")).FROM(newEvent)),
+				pg.EXISTS(pg.SELECT(pg.RawInt("1")).FROM(applied2)),
+			))
+			db.Queue(batch, stmt2)
 		default:
 			r := msg.read
-			batch.Queue(materialSQL, msg.source, msg.id, msg.fingerprint[:], r.LearnerID, r.MaterialID, r.RevisionID, r.At)
+			learningEvidenceInbox2 := table.LearningEvidenceInbox.FromSchema("")
+			newEvent2 := pg.CTE("new_event").
+				AS(
+					learningEvidenceInbox2.INSERT(
+						learningEvidenceInbox2.Source,
+						learningEvidenceInbox2.EventID,
+						learningEvidenceInbox2.Fingerprint,
+					).
+						VALUES(msg.source, msg.id, msg.fingerprint[:]).
+						ON_CONFLICT().
+						DO_NOTHING().
+						RETURNING(learningEvidenceInbox2.EventID.AS("event_id")),
+				)
+			learningMaterialReads := table.LearningMaterialReads.FromSchema("").AS("r")
+			applied3 := pg.CTE("applied").
+				AS(
+					learningMaterialReads.INSERT(
+						learningMaterialReads.EventID,
+						learningMaterialReads.LearnerID,
+						learningMaterialReads.MaterialID,
+						learningMaterialReads.RevisionID,
+						learningMaterialReads.ConfirmedAt,
+					).
+						QUERY(
+							pg.SELECT(
+								pg.StringColumn("event_id").From(newEvent2),
+								pg.CAST(db.Param(r.LearnerID)).AS_UUID(),
+								pg.CAST(db.Param(r.MaterialID)).AS_UUID(),
+								pg.CAST(db.Param(r.RevisionID)).AS_UUID(),
+								pg.CAST(db.Param(r.At)).AS_TIMESTAMPZ(),
+							).
+								FROM(newEvent2),
+						).
+						ON_CONFLICT(learningMaterialReads.LearnerID, learningMaterialReads.MaterialID, learningMaterialReads.RevisionID).
+						DO_UPDATE(
+							pg.SET(
+								learningMaterialReads.EventID.SET(learningMaterialReads.EXCLUDED.EventID),
+								learningMaterialReads.ConfirmedAt.SET(learningMaterialReads.EXCLUDED.ConfirmedAt),
+							).
+								WHERE(
+									pg.ROW(learningMaterialReads.EXCLUDED.ConfirmedAt, learningMaterialReads.EXCLUDED.EventID).
+										LT(pg.ROW(learningMaterialReads.ConfirmedAt, learningMaterialReads.EventID)),
+								),
+						).
+						RETURNING(pg.RawInt("1")),
+				)
+			stmt3 := pg.WITH(newEvent2, applied3)(pg.SELECT(
+				pg.EXISTS(pg.SELECT(pg.RawInt("1")).FROM(newEvent2)),
+				pg.EXISTS(pg.SELECT(pg.RawInt("1")).FROM(applied3)),
+			))
+			db.Queue(batch, stmt3)
 		}
 	}
 	results := tx.SendBatch(ctx, batch)
@@ -197,8 +347,17 @@ func (c replayCheck) verify(ctx context.Context, tx pgx.Tx) error {
 	if c.duplicate {
 		var digest []byte
 		var rejected *bool
-		const query = `SELECT fingerprint,rejected FROM learning_evidence_inbox WHERE source=$1 AND event_id=$2`
-		if err := tx.QueryRow(ctx, query, msg.source, msg.id).Scan(&digest, &rejected); err != nil {
+
+		learningEvidenceInbox := table.LearningEvidenceInbox.FromSchema("")
+		stmt := pg.SELECT(learningEvidenceInbox.Fingerprint, learningEvidenceInbox.Rejected).
+			FROM(learningEvidenceInbox).
+			WHERE(
+				pg.AND(
+					learningEvidenceInbox.Source.EQ(pg.StringExp(db.Param(msg.source))),
+					learningEvidenceInbox.EventID.EQ(pg.StringExp(db.Param(msg.id))),
+				),
+			)
+		if err := db.QueryRow(ctx, tx, stmt).Scan(&digest, &rejected); err != nil {
 			return err
 		}
 		if !bytes.Equal(digest, msg.fingerprint[:]) {
@@ -208,13 +367,38 @@ func (c replayCheck) verify(ctx context.Context, tx pgx.Tx) error {
 		}
 	} else {
 		p := msg.outcome
-		const query = `
-			SELECT (learner_id,task_id,task_version_id,topic_ids) = ($2::uuid,$3::uuid,$4::uuid,$5::uuid[])
-			   AND (correction_version > $6 OR (correction_version = $6 AND (verdict,evidence_kind,graded_at) = ($7,$8,$9)))
-			FROM learning_task_outcomes WHERE submission_id=$1`
+
 		var consistent bool
-		if err := tx.QueryRow(ctx, query, p.SubmissionID, p.LearnerID, p.TaskID, p.VersionID, p.Topics,
-			p.Correction, p.Verdict, p.kind(), p.GradedAt).Scan(&consistent); err != nil {
+		learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+		stmt2 := pg.SELECT(
+			pg.AND(
+				pg.ROW(
+					learningTaskOutcomes.LearnerID,
+					learningTaskOutcomes.TaskID,
+					learningTaskOutcomes.TaskVersionID,
+					learningTaskOutcomes.TopicIds,
+				).
+					EQ(
+						pg.ROW(
+							pg.CAST(db.Param(p.LearnerID)).AS_UUID(),
+							pg.CAST(db.Param(p.TaskID)).AS_UUID(),
+							pg.CAST(db.Param(p.VersionID)).AS_UUID(),
+							pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(p.Topics)).AS("uuid[]")),
+						),
+					),
+				pg.OR(
+					learningTaskOutcomes.CorrectionVersion.GT(pg.IntExp(db.Param(p.Correction))),
+					pg.AND(
+						learningTaskOutcomes.CorrectionVersion.EQ(pg.IntExp(db.Param(p.Correction))),
+						pg.ROW(learningTaskOutcomes.Verdict, learningTaskOutcomes.EvidenceKind, learningTaskOutcomes.GradedAt).
+							EQ(pg.ROW(db.Param(p.Verdict), db.Param(p.kind()), db.Param(p.GradedAt))),
+					),
+				),
+			),
+		).
+			FROM(learningTaskOutcomes).
+			WHERE(learningTaskOutcomes.SubmissionID.EQ(pg.StringExp(db.Param(p.SubmissionID))))
+		if err := db.QueryRow(ctx, tx, stmt2).Scan(&consistent); err != nil {
 			return err
 		}
 		if !consistent {
@@ -223,11 +407,30 @@ func (c replayCheck) verify(ctx context.Context, tx pgx.Tx) error {
 	}
 	if reason != "" {
 		if !c.duplicate {
-			if _, err := tx.Exec(ctx, `UPDATE learning_evidence_inbox SET rejected=true WHERE source=$1 AND event_id=$2`, msg.source, msg.id); err != nil {
+			learningEvidenceInbox2 := table.LearningEvidenceInbox.FromSchema("")
+			stmt3 := learningEvidenceInbox2.UPDATE(learningEvidenceInbox2.Rejected).
+				SET(pg.RawBool("TRUE")).
+				WHERE(
+					pg.AND(
+						learningEvidenceInbox2.Source.EQ(pg.StringExp(db.Param(msg.source))),
+						learningEvidenceInbox2.EventID.EQ(pg.StringExp(db.Param(msg.id))),
+					),
+				)
+			if _, err := db.ExecStmt(ctx, tx, stmt3); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, rejectSQL, msg.topic, msg.partition, msg.offset, reason)
+		learningEvidenceRejections := table.LearningEvidenceRejections.FromSchema("")
+		stmt4 := learningEvidenceRejections.INSERT(
+			learningEvidenceRejections.Topic,
+			learningEvidenceRejections.Partition,
+			learningEvidenceRejections.MessageOffset,
+			learningEvidenceRejections.Reason,
+		).
+			VALUES(msg.topic, msg.partition, msg.offset, reason).
+			ON_CONFLICT().
+			DO_NOTHING()
+		_, err := db.ExecStmt(ctx, tx, stmt4)
 
 		return err
 	}

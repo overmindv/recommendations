@@ -8,8 +8,11 @@ import (
 	"errors"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/projection/resources"
 )
 
@@ -42,11 +45,13 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Один actor не может удвоить интервал через параллельные вкладки/реплики.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,205))", actor); err != nil {
+	stmt := pg.SELECT(pg.Func("pg_advisory_xact_lock", pg.Func("hashtextextended", db.Param(actor), pg.RawInt("205"))))
+	if _, err = db.ExecStmt(ctx, tx, stmt); err != nil {
 		return Receipt{}, err
 	}
 	var now time.Time
-	if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+	stmt2 := pg.SELECT(db.ClockTimestamp())
+	if err = db.QueryRow(ctx, tx, stmt2).Scan(&now); err != nil {
 		return Receipt{}, err
 	}
 	// Нормализуем время до точности PostgreSQL, чтобы TTL и replay совпадали.
@@ -58,8 +63,16 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	hash := sha256.Sum256(payload)
 	result := Receipt{ClientEventID: in.ClientEventID, Trust: Trust}
 	var oldHash []byte
-	err = tx.QueryRow(ctx, `SELECT payload_hash, accepted_seconds, expires_at FROM study_activity
-		WHERE actor_id=$1 AND client_event_id=$2`, actor, in.ClientEventID).Scan(&oldHash, &result.AcceptedSeconds, &result.ExpiresAt)
+	studyActivity := table.StudyActivity.FromSchema("")
+	stmt3 := pg.SELECT(studyActivity.PayloadHash, studyActivity.AcceptedSeconds, studyActivity.ExpiresAt).
+		FROM(studyActivity).
+		WHERE(
+			pg.AND(
+				studyActivity.ActorID.EQ(pg.StringExp(db.Param(actor))),
+				studyActivity.ClientEventID.EQ(pg.StringExp(db.Param(in.ClientEventID))),
+			),
+		)
+	err = db.QueryRow(ctx, tx, stmt3).Scan(&oldHash, &result.AcceptedSeconds, &result.ExpiresAt)
 	if err == nil {
 		result.ExpiresAt = result.ExpiresAt.UTC()
 		if !bytes.Equal(oldHash, hash[:]) {
@@ -80,8 +93,11 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	window := now.UTC().Truncate(time.Hour)
 	var lastReceived, lastWindow time.Time
 	var count int
-	err = tx.QueryRow(ctx, `SELECT received_at, window_start, event_count
-		FROM study_activity_rate WHERE actor_id=$1`, actor).Scan(&lastReceived, &lastWindow, &count)
+	studyActivityRate := table.StudyActivityRate.FromSchema("")
+	stmt4 := pg.SELECT(studyActivityRate.ReceivedAt, studyActivityRate.WindowStart, studyActivityRate.EventCount).
+		FROM(studyActivityRate).
+		WHERE(studyActivityRate.ActorID.EQ(pg.StringExp(db.Param(actor))))
+	err = db.QueryRow(ctx, tx, stmt4).Scan(&lastReceived, &lastWindow, &count)
 	if err == nil {
 		if now.Sub(lastReceived) < MinInterval || (lastWindow.Equal(window) && count >= MaxHourlyEvents) {
 			return Receipt{}, ErrRate
@@ -92,8 +108,13 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	var previous Input
 	var previousRaw []byte
 	var receivedBefore time.Time
-	err = tx.QueryRow(ctx, `SELECT payload, received_at FROM study_activity WHERE actor_id=$1
-		ORDER BY received_at DESC LIMIT 1`, actor).Scan(&previousRaw, &receivedBefore)
+	studyActivity2 := table.StudyActivity.FromSchema("")
+	stmt5 := pg.SELECT(studyActivity2.Payload, studyActivity2.ReceivedAt).
+		FROM(studyActivity2).
+		WHERE(studyActivity2.ActorID.EQ(pg.StringExp(db.Param(actor)))).
+		ORDER_BY(studyActivity2.ReceivedAt.DESC()).
+		LIMIT(1)
+	err = db.QueryRow(ctx, tx, stmt5).Scan(&previousRaw, &receivedBefore)
 	if err == nil {
 		if err = json.Unmarshal(previousRaw, &previous); err != nil {
 			return Receipt{}, err
@@ -113,17 +134,47 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	// Та же граница, что у проверки возраста нового события: после очистки
 	// future-skew событие нельзя вставить повторно до истечения client TTL.
 	result.ExpiresAt = in.OccurredAt.Add(p.ttl).UTC().Truncate(time.Microsecond)
-	_, err = tx.Exec(ctx, `INSERT INTO study_activity
-		(actor_id,client_event_id,payload_hash,payload,accepted_seconds,received_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, actor, in.ClientEventID, hash[:], payload, result.AcceptedSeconds, now, result.ExpiresAt)
+	studyActivity3 := table.StudyActivity.FromSchema("")
+	stmt6 := studyActivity3.INSERT(
+		studyActivity3.ActorID,
+		studyActivity3.ClientEventID,
+		studyActivity3.PayloadHash,
+		studyActivity3.Payload,
+		studyActivity3.AcceptedSeconds,
+		studyActivity3.ReceivedAt,
+		studyActivity3.ExpiresAt,
+	).
+		VALUES(actor, in.ClientEventID, hash[:], payload, result.AcceptedSeconds, now, result.ExpiresAt)
+	_, err = db.ExecStmt(ctx, tx, stmt6)
 	if err != nil {
 		return Receipt{}, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO study_activity_rate(actor_id,received_at,window_start,event_count,expires_at)
-		VALUES ($1,$2,$3,1,$4) ON CONFLICT (actor_id) DO UPDATE SET
-		received_at=EXCLUDED.received_at, window_start=EXCLUDED.window_start,
-		event_count=CASE WHEN study_activity_rate.window_start=EXCLUDED.window_start
-		THEN study_activity_rate.event_count+1 ELSE 1 END, expires_at=EXCLUDED.expires_at`, actor, now, window, now.Add(p.ttl))
+	studyActivityRate2 := table.StudyActivityRate.FromSchema("")
+	stmt7 := studyActivityRate2.INSERT(
+		studyActivityRate2.ActorID,
+		studyActivityRate2.ReceivedAt,
+		studyActivityRate2.WindowStart,
+		studyActivityRate2.EventCount,
+		studyActivityRate2.ExpiresAt,
+	).
+		VALUES(actor, now, window, pg.RawInt("1"), now.Add(p.ttl)).
+		ON_CONFLICT(studyActivityRate2.ActorID).
+		DO_UPDATE(
+			pg.SET(
+				studyActivityRate2.ReceivedAt.SET(studyActivityRate2.EXCLUDED.ReceivedAt),
+				studyActivityRate2.WindowStart.SET(studyActivityRate2.EXCLUDED.WindowStart),
+				studyActivityRate2.EventCount.SET(
+					pg.IntExp(
+						pg.CASE().
+							WHEN(studyActivityRate2.WindowStart.EQ(studyActivityRate2.EXCLUDED.WindowStart)).
+							THEN(studyActivityRate2.EventCount.ADD(pg.RawInt("1"))).
+							ELSE(pg.RawInt("1")),
+					),
+				),
+				studyActivityRate2.ExpiresAt.SET(studyActivityRate2.EXCLUDED.ExpiresAt),
+			),
+		)
+	_, err = db.ExecStmt(ctx, tx, stmt7)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -136,18 +187,46 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 
 // Prune удаляет только ограниченный пакет новой таблицы, без чужих evidence/планов.
 func (p *Postgres) Prune(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `WITH expired AS (
-		SELECT actor_id, client_event_id FROM study_activity WHERE expires_at<=clock_timestamp()
-		ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
-	) DELETE FROM study_activity s USING expired e
-	WHERE s.actor_id=e.actor_id AND s.client_event_id=e.client_event_id`)
+	studyActivity := table.StudyActivity.FromSchema("")
+	expired := pg.CTE("expired").
+		AS(
+			pg.SELECT(studyActivity.ActorID.AS("actor_id"), studyActivity.ClientEventID.AS("client_event_id")).
+				FROM(studyActivity).
+				WHERE(studyActivity.ExpiresAt.LT_EQ(db.ClockTimestamp())).
+				ORDER_BY(studyActivity.ExpiresAt.ASC()).
+				LIMIT(1000).
+				FOR(pg.UPDATE().SKIP_LOCKED()),
+		)
+	studyActivity2 := table.StudyActivity.FromSchema("").AS("s")
+	e := expired.ALIAS("e")
+	stmt := pg.WITH(expired)(
+		studyActivity2.DELETE().
+			USING(e).
+			WHERE(
+				pg.AND(
+					studyActivity2.ActorID.EQ(pg.StringColumn("actor_id").From(e)),
+					studyActivity2.ClientEventID.EQ(pg.StringColumn("client_event_id").From(e)),
+				),
+			),
+	)
+	_, err := db.ExecStmt(ctx, p.pool, stmt)
 	if err != nil {
 		return err
 	}
-	_, err = p.pool.Exec(ctx, `WITH expired AS (
-		SELECT actor_id FROM study_activity_rate WHERE expires_at<=clock_timestamp()
-		ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
-	) DELETE FROM study_activity_rate s USING expired e WHERE s.actor_id=e.actor_id`)
+	studyActivityRate := table.StudyActivityRate.FromSchema("")
+	expired2 := pg.CTE("expired").
+		AS(
+			pg.SELECT(studyActivityRate.ActorID.AS("actor_id")).
+				FROM(studyActivityRate).
+				WHERE(studyActivityRate.ExpiresAt.LT_EQ(db.ClockTimestamp())).
+				ORDER_BY(studyActivityRate.ExpiresAt.ASC()).
+				LIMIT(1000).
+				FOR(pg.UPDATE().SKIP_LOCKED()),
+		)
+	studyActivityRate2 := table.StudyActivityRate.FromSchema("").AS("s")
+	e2 := expired2.ALIAS("e")
+	stmt2 := pg.WITH(expired2)(studyActivityRate2.DELETE().USING(e2).WHERE(studyActivityRate2.ActorID.EQ(pg.StringColumn("actor_id").From(e2))))
+	_, err = db.ExecStmt(ctx, p.pool, stmt2)
 
 	return err
 }

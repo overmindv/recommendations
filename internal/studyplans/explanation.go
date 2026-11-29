@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"slices"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/explanation"
 	"github.com/overmindv/recommendations/internal/mastery"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -70,9 +73,17 @@ func readExplanations(ctx context.Context, tx pgx.Tx, view View) (Explanation, e
 	if len(items) == 0 {
 		return result, nil
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT ordinal,details FROM study_plan_explanations
-		WHERE goal_id=$1 AND plan_version=$2 ORDER BY ordinal`, view.GoalID, view.Version)
+	studyPlanExplanations := table.StudyPlanExplanations.FromSchema("")
+	stmt := pg.SELECT(studyPlanExplanations.Ordinal, studyPlanExplanations.Details).
+		FROM(studyPlanExplanations).
+		WHERE(
+			pg.AND(
+				studyPlanExplanations.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+				studyPlanExplanations.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+			),
+		).
+		ORDER_BY(studyPlanExplanations.Ordinal.ASC())
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return Explanation{}, err
 	}
@@ -141,8 +152,10 @@ func saveExplanations(ctx context.Context, tx pgx.Tx, goal string, version int64
 	if len(rows) == 0 {
 		return nil
 	}
-	count, err := tx.CopyFrom(ctx, pgx.Identifier{"study_plan_explanations"},
-		[]string{"goal_id", "plan_version", "ordinal", "details"}, pgx.CopyFromRows(rows))
+	explanations := table.StudyPlanExplanations.FromSchema("")
+	count, err := db.CopyFrom(ctx, tx, explanations,
+		pg.ColumnList{explanations.GoalID, explanations.PlanVersion, explanations.Ordinal, explanations.Details},
+		pgx.CopyFromRows(rows))
 	if err != nil {
 		return err
 	}

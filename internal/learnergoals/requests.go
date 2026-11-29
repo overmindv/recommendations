@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	completionqueue "github.com/overmindv/recommendations/internal/completion/queue"
 	"github.com/overmindv/recommendations/internal/planner"
 )
@@ -22,14 +25,16 @@ type command struct {
 }
 
 func LockBudget(ctx context.Context, tx pgx.Tx, actor string) error {
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 198))", actor)
+	stmt := pg.SELECT(pg.Func("pg_advisory_xact_lock", pg.Func("hashtextextended", db.Param(actor), pg.RawInt("198"))))
+	_, err := db.ExecStmt(ctx, tx, stmt)
 
 	return err
 }
 
 func TryLockBudget(ctx context.Context, tx pgx.Tx, actor string) (bool, error) {
 	var locked bool
-	err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 198))", actor).Scan(&locked)
+	stmt := pg.SELECT(pg.BoolExp(pg.Func("pg_try_advisory_xact_lock", pg.Func("hashtextextended", db.Param(actor), pg.RawInt("198")))))
+	err := db.QueryRow(ctx, tx, stmt).Scan(&locked)
 
 	return locked, err
 }
@@ -71,7 +76,16 @@ func executeWrite[T any](ctx context.Context, store *Postgres, actor, requestID 
 			return replayErr
 		}
 		var count int
-		if countErr := tx.QueryRow(ctx, "SELECT count(*) FROM learner_goal_requests WHERE user_id = $1 AND expires_at > $2", actor, now).
+		learnerGoalRequests := table.LearnerGoalRequests.FromSchema("")
+		stmt := pg.SELECT(pg.COUNT(pg.STAR)).
+			FROM(learnerGoalRequests).
+			WHERE(
+				pg.AND(
+					learnerGoalRequests.UserID.EQ(pg.StringExp(db.Param(actor))),
+					learnerGoalRequests.ExpiresAt.GT(pg.TimestampzExp(db.Param(now))),
+				),
+			)
+		if countErr := db.QueryRow(ctx, tx, stmt).
 			Scan(&count); countErr != nil {
 			return countErr
 		}
@@ -92,12 +106,24 @@ func executeWrite[T any](ctx context.Context, store *Postgres, actor, requestID 
 		if marshalErr != nil {
 			return marshalErr
 		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO learner_goal_requests (user_id, request_id, fingerprint, response, expires_at)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (user_id, request_id) DO UPDATE
-			SET fingerprint = EXCLUDED.fingerprint, response = EXCLUDED.response, expires_at = EXCLUDED.expires_at`,
-			actor, requestID, digest[:], response, now.Add(idempotencyTTL))
+		learnerGoalRequests2 := table.LearnerGoalRequests.FromSchema("")
+		stmt2 := learnerGoalRequests2.INSERT(
+			learnerGoalRequests2.UserID,
+			learnerGoalRequests2.RequestID,
+			learnerGoalRequests2.Fingerprint,
+			learnerGoalRequests2.Response,
+			learnerGoalRequests2.ExpiresAt,
+		).
+			VALUES(actor, requestID, digest[:], response, now.Add(idempotencyTTL)).
+			ON_CONFLICT(learnerGoalRequests2.UserID, learnerGoalRequests2.RequestID).
+			DO_UPDATE(
+				pg.SET(
+					learnerGoalRequests2.Fingerprint.SET(learnerGoalRequests2.EXCLUDED.Fingerprint),
+					learnerGoalRequests2.Response.SET(learnerGoalRequests2.EXCLUDED.Response),
+					learnerGoalRequests2.ExpiresAt.SET(learnerGoalRequests2.EXCLUDED.ExpiresAt),
+				),
+			)
+		_, err = db.ExecStmt(ctx, tx, stmt2)
 
 		return err
 	})
@@ -110,9 +136,17 @@ func executeWrite[T any](ctx context.Context, store *Postgres, actor, requestID 
 
 func readReplay(ctx context.Context, q queryer, actor, requestID string, now time.Time, digest []byte, result any) (bool, error) {
 	var savedHash, savedResponse []byte
-	err := q.QueryRow(ctx, `
-		SELECT fingerprint, response FROM learner_goal_requests
-		WHERE user_id = $1 AND request_id = $2 AND expires_at > $3`, actor, requestID, now).Scan(&savedHash, &savedResponse)
+	learnerGoalRequests := table.LearnerGoalRequests.FromSchema("")
+	stmt := pg.SELECT(learnerGoalRequests.Fingerprint, learnerGoalRequests.Response).
+		FROM(learnerGoalRequests).
+		WHERE(
+			pg.AND(
+				learnerGoalRequests.UserID.EQ(pg.StringExp(db.Param(actor))),
+				learnerGoalRequests.RequestID.EQ(pg.StringExp(db.Param(requestID))),
+				learnerGoalRequests.ExpiresAt.GT(pg.TimestampzExp(db.Param(now))),
+			),
+		)
+	err := db.QueryRow(ctx, q, stmt).Scan(&savedHash, &savedResponse)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -130,13 +164,30 @@ func (p *Postgres) PruneExpiredRequests(ctx context.Context, limit int) (int64, 
 	if limit < 1 || limit > 1000 {
 		return 0, ErrInvalid
 	}
-	tag, err := p.pool.Exec(ctx, `
-		WITH expired AS (
-		    SELECT user_id, request_id FROM learner_goal_requests
-		    WHERE expires_at <= $1 ORDER BY expires_at LIMIT $2 FOR UPDATE SKIP LOCKED
+	learnerGoalRequests := table.LearnerGoalRequests.FromSchema("")
+	expired := pg.CTE("expired").
+		AS(
+			pg.SELECT(learnerGoalRequests.UserID.AS("user_id"), learnerGoalRequests.RequestID.AS("request_id")).
+				FROM(learnerGoalRequests).
+				WHERE(learnerGoalRequests.ExpiresAt.LT_EQ(pg.TimestampzExp(db.Param(p.now().UTC())))).
+				ORDER_BY(learnerGoalRequests.ExpiresAt.ASC()).
+				FETCH_FIRST(pg.IntExp(db.Param(limit))).
+				ROWS_ONLY().
+				FOR(pg.UPDATE().SKIP_LOCKED()),
 		)
-		DELETE FROM learner_goal_requests r USING expired e
-		WHERE r.user_id = e.user_id AND r.request_id = e.request_id`, p.now().UTC(), limit)
+	learnerGoalRequests2 := table.LearnerGoalRequests.FromSchema("").AS("r")
+	e := expired.ALIAS("e")
+	stmt := pg.WITH(expired)(
+		learnerGoalRequests2.DELETE().
+			USING(e).
+			WHERE(
+				pg.AND(
+					learnerGoalRequests2.UserID.EQ(pg.StringColumn("user_id").From(e)),
+					learnerGoalRequests2.RequestID.EQ(pg.StringColumn("request_id").From(e)),
+				),
+			),
+	)
+	tag, err := db.ExecStmt(ctx, p.pool, stmt)
 
 	return tag.RowsAffected(), err
 }

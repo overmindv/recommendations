@@ -6,9 +6,12 @@ import (
 	"errors"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 const observedSnapshotBatch = 8
@@ -24,9 +27,20 @@ func (p *Postgres) RefreshObservedGoals(ctx context.Context, tx pgx.Tx, ids []st
 	if len(ids) == 0 || len(ids) > 1024 {
 		return nil, errors.New("invalid affected goal count")
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT id::text,user_id::text,version,target_topics FROM learner_goals
-		WHERE id=ANY($1::uuid[]) AND active ORDER BY user_id,id FOR UPDATE`, ids)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := pg.SELECT(
+		pg.CAST(learnerGoals.ID).AS_TEXT(),
+		pg.CAST(learnerGoals.UserID).AS_TEXT(),
+		learnerGoals.Version,
+		learnerGoals.TargetTopics,
+	).
+		FROM(learnerGoals).
+		WHERE(
+			pg.AND(learnerGoals.ID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(ids)).AS("uuid[]")))), learnerGoals.Active),
+		).
+		ORDER_BY(learnerGoals.UserID.ASC(), learnerGoals.ID.ASC()).
+		FOR(pg.UPDATE())
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +54,8 @@ func (p *Postgres) RefreshObservedGoals(ctx context.Context, tx pgx.Tx, ids []st
 		return nil, err
 	}
 	var computed time.Time
-	if timestampErr := tx.QueryRow(ctx, "SELECT statement_timestamp()").Scan(&computed); timestampErr != nil {
+	stmt2 := pg.SELECT(db.StatementTimestamp())
+	if timestampErr := db.QueryRow(ctx, tx, stmt2).Scan(&computed); timestampErr != nil {
 		return nil, timestampErr
 	}
 	batch := &pgx.Batch{}
@@ -71,8 +86,207 @@ func (p *Postgres) RefreshObservedGoals(ctx context.Context, tx pgx.Tx, ids []st
 				return nil, err
 			}
 		}
-		batch.Queue(saveObservedSnapshotSQL, g.id, g.version, p.policy.Revision, computed, topics,
-			events, truncated, submissions, g.actor, maxEvidence).Exec(checkObservedSnapshot)
+		ids2 := pg.LATERAL(
+			pg.SELECT(
+				pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(events)).AS("uuid[]"))).AS("event_id"),
+				pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(submissions)).AS("uuid[]"))).AS("submission_id"),
+			),
+		).
+			AS("ids")
+		requested := pg.CTE("requested").
+			AS(
+				pg.SELECT(
+					pg.StringColumn("event_id").From(ids2).AS("event_id"),
+					pg.StringColumn("submission_id").From(ids2).AS("submission_id"),
+				).
+					FROM(ids2),
+			)
+		masteryObservedEvidence := table.MasteryObservedEvidence.FromSchema("")
+		existing := pg.CTE("existing").
+			AS(
+				pg.SELECT(
+					masteryObservedEvidence.Slot.AS("slot"),
+					masteryObservedEvidence.EventID.AS("event_id"),
+					masteryObservedEvidence.SubmissionID.AS("submission_id"),
+				).
+					FROM(masteryObservedEvidence).
+					WHERE(masteryObservedEvidence.GoalID.EQ(pg.StringExp(db.Param(g.id)))),
+			)
+		e := existing.ALIAS("e")
+		r := requested.ALIAS("r")
+		kept := pg.CTE("kept").
+			AS(
+				pg.SELECT(pg.IntegerColumn("slot").From(e).AS("slot")).
+					FROM(
+						e.INNER_JOIN(
+							r,
+							pg.StringColumn("event_id").From(e).
+								EQ(pg.StringColumn("event_id").From(r)).
+								AND(pg.StringColumn("submission_id").From(e).EQ(pg.StringColumn("submission_id").From(r))),
+						),
+					),
+			)
+		r2 := requested.ALIAS("r")
+		e2 := existing.ALIAS("e")
+		missing := pg.CTE("missing").
+			AS(
+				pg.SELECT(
+					pg.StringColumn("event_id").From(r2).AS("event_id"),
+					pg.StringColumn("submission_id").From(r2).AS("submission_id"),
+					pg.ROW_NUMBER().OVER(pg.ORDER_BY(pg.StringColumn("event_id").From(r2).ASC())).AS("n"),
+				).
+					FROM(r2).
+					WHERE(
+						pg.NOT(
+							pg.EXISTS(
+								pg.SELECT(pg.RawInt("1")).
+									FROM(e2).
+									WHERE(
+										pg.AND(
+											pg.StringColumn("event_id").From(e2).EQ(pg.StringColumn("event_id").From(r2)),
+											pg.StringColumn("submission_id").From(e2).EQ(pg.StringColumn("submission_id").From(r2)),
+										),
+									),
+							),
+						),
+					),
+			)
+		slots := pg.LATERAL(pg.SELECT(pg.Func(
+			"generate_series",
+			pg.RawInt("1"),
+			pg.CAST(db.Param(maxEvidence)).AS_INTEGER(),
+		).AS("slot"))).
+			AS("slots")
+		k := kept.ALIAS("k")
+		free := pg.CTE("free").
+			AS(
+				pg.SELECT(
+					pg.IntegerColumn("slot").From(slots).AS("slot"),
+					pg.ROW_NUMBER().OVER(pg.ORDER_BY(pg.IntegerColumn("slot").From(slots).ASC())).AS("n"),
+				).
+					FROM(slots).
+					WHERE(
+						pg.NOT(
+							pg.EXISTS(
+								pg.SELECT(pg.RawInt("1")).FROM(k).WHERE(pg.IntegerColumn("slot").From(k).EQ(pg.IntegerColumn("slot").From(slots))),
+							),
+						),
+					),
+			)
+		masteryObservedEvidence2 := table.MasteryObservedEvidence.FromSchema("")
+		m := missing.ALIAS("m")
+		f := free.ALIAS("f")
+		learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("").AS("o")
+		written := pg.CTE("written").
+			AS(
+				masteryObservedEvidence2.INSERT(
+					masteryObservedEvidence2.GoalID,
+					masteryObservedEvidence2.Slot,
+					masteryObservedEvidence2.EventID,
+					masteryObservedEvidence2.SubmissionID,
+					masteryObservedEvidence2.Proof,
+				).
+					QUERY(
+						pg.SELECT(
+							db.Param(g.id),
+							pg.IntegerColumn("slot").From(f),
+							learningTaskOutcomes.EventID,
+							learningTaskOutcomes.SubmissionID,
+							pg.Func(
+								"jsonb_strip_nulls",
+								pg.Func(
+									"jsonb_build_object",
+									pg.RawString("'task_id'"),
+									learningTaskOutcomes.TaskID,
+									pg.RawString("'task_version_id'"),
+									learningTaskOutcomes.TaskVersionID,
+									pg.RawString("'submission_id'"),
+									learningTaskOutcomes.SubmissionID,
+									pg.RawString("'event_id'"),
+									learningTaskOutcomes.EventID,
+									pg.RawString("'correction_version'"),
+									learningTaskOutcomes.CorrectionVersion,
+									pg.RawString("'graded_at'"),
+									learningTaskOutcomes.GradedAt,
+									pg.RawString("'verdict'"),
+									learningTaskOutcomes.Verdict,
+									pg.RawString("'topic_ids'"),
+									learningTaskOutcomes.TopicIds,
+									pg.RawString("'topic_weights'"),
+									learningTaskOutcomes.TopicWeights,
+								),
+							),
+						).
+							FROM(
+								m.INNER_JOIN(f, pg.IntegerColumn("n").From(m).EQ(pg.IntegerColumn("n").From(f))).
+									INNER_JOIN(
+										learningTaskOutcomes,
+										pg.AND(
+											learningTaskOutcomes.SubmissionID.EQ(pg.StringColumn("submission_id").From(m)),
+											learningTaskOutcomes.EventID.EQ(pg.StringColumn("event_id").From(m)),
+										),
+									),
+							).
+							WHERE(
+								pg.AND(
+									learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(g.actor))),
+									learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+								),
+							),
+					).
+					ON_CONFLICT(masteryObservedEvidence2.GoalID, masteryObservedEvidence2.Slot).
+					DO_UPDATE(
+						pg.SET(
+							masteryObservedEvidence2.EventID.SET(masteryObservedEvidence2.EXCLUDED.EventID),
+							masteryObservedEvidence2.SubmissionID.SET(masteryObservedEvidence2.EXCLUDED.SubmissionID),
+							masteryObservedEvidence2.Proof.SET(masteryObservedEvidence2.EXCLUDED.Proof),
+						),
+					).
+					RETURNING(pg.RawInt("1")),
+			)
+		masteryBaselines := table.MasteryBaselines.FromSchema("")
+		excluded := masteryBaselines.EXCLUDED
+		proofRefs := pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(events)).AS("uuid[]"))
+		retained := pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(kept))
+		inserted := pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(written))
+		resolvedProofs := pg.IntExp(pg.BinaryOperator(retained, inserted, "+"))
+		saveBaseline := masteryBaselines.INSERT(
+			masteryBaselines.GoalID,
+			masteryBaselines.GoalVersion,
+			masteryBaselines.PolicyRevision,
+			masteryBaselines.ComputedAt,
+			masteryBaselines.Topics,
+			masteryBaselines.Evidence,
+			masteryBaselines.Truncated,
+			masteryBaselines.EvidenceRefs,
+		).
+			QUERY(pg.SELECT(
+				db.Param(g.id),
+				db.Param(g.version),
+				db.Param(p.policy.Revision),
+				db.Param(computed),
+				pg.CAST(db.Param(topics)).AS("jsonb"),
+				pg.CAST(pg.RawString("'[]'")).AS("jsonb"),
+				db.Param(truncated),
+				proofRefs,
+			).WHERE(resolvedProofs.EQ(pg.CARDINALITY(proofRefs)))).
+			ON_CONFLICT(masteryBaselines.GoalID).
+			DO_UPDATE(pg.SET(
+				masteryBaselines.GoalVersion.SET(excluded.GoalVersion),
+				masteryBaselines.PolicyRevision.SET(excluded.PolicyRevision),
+				masteryBaselines.ComputedAt.SET(excluded.ComputedAt),
+				masteryBaselines.Topics.SET(excluded.Topics),
+				masteryBaselines.Evidence.SET(excluded.Evidence),
+				masteryBaselines.Truncated.SET(excluded.Truncated),
+				masteryBaselines.EvidenceRefs.SET(excluded.EvidenceRefs),
+			))
+		observedSnapshot := db.Materialized(
+			pg.WITH(requested, existing, kept, missing, free, written)(saveBaseline),
+			"requested",
+			"existing",
+			"kept",
+		)
+		db.Queue(batch, observedSnapshot).Exec(checkObservedSnapshot)
 		active = append(active, g.id)
 		if batch.Len() == observedSnapshotBatch {
 			if flushErr := tx.SendBatch(ctx, batch).Close(); flushErr != nil {
@@ -99,39 +313,3 @@ func checkObservedSnapshot(tag pgconn.CommandTag) error {
 }
 
 // Занимаем только слоты, на которые не ссылается новый снимок.
-const saveObservedSnapshotSQL = `
-	WITH requested AS MATERIALIZED (
-	    SELECT event_id,submission_id FROM unnest($6::uuid[],$8::uuid[]) AS ids(event_id,submission_id)
-	), existing AS MATERIALIZED (
-	    SELECT slot,event_id,submission_id FROM mastery_observed_evidence WHERE goal_id=$1
-	), kept AS MATERIALIZED (
-	    SELECT e.slot FROM existing e JOIN requested r USING (event_id,submission_id)
-	), missing AS (
-	    SELECT r.*,row_number() OVER (ORDER BY r.event_id) AS n FROM requested r
-	    WHERE NOT EXISTS (
-	        SELECT 1 FROM existing e WHERE e.event_id=r.event_id AND e.submission_id=r.submission_id
-	    )
-	), free AS (
-	    SELECT slot,row_number() OVER (ORDER BY slot) AS n FROM generate_series(1,$10::integer) AS slots(slot)
-	    WHERE NOT EXISTS (SELECT 1 FROM kept k WHERE k.slot=slots.slot)
-	), written AS (
-	    INSERT INTO mastery_observed_evidence (goal_id,slot,event_id,submission_id,proof)
-	    SELECT $1,f.slot,o.event_id,o.submission_id,
-	        jsonb_strip_nulls(jsonb_build_object(
-	            'task_id',o.task_id,'task_version_id',o.task_version_id,'submission_id',o.submission_id,
-	            'event_id',o.event_id,'correction_version',o.correction_version,'graded_at',o.graded_at,
-	            'verdict',o.verdict,'topic_ids',o.topic_ids,'topic_weights',o.topic_weights))
-	    FROM missing m JOIN free f USING (n)
-	    JOIN learning_task_outcomes o ON o.submission_id=m.submission_id AND o.event_id=m.event_id
-	    WHERE o.learner_id=$9 AND o.evidence_kind='independent'
-	    ON CONFLICT (goal_id,slot) DO UPDATE SET
-	        event_id=EXCLUDED.event_id, submission_id=EXCLUDED.submission_id, proof=EXCLUDED.proof
-	    RETURNING 1
-	)
-	INSERT INTO mastery_baselines (goal_id,goal_version,policy_revision,computed_at,topics,evidence,truncated,evidence_refs)
-	SELECT $1,$2,$3,$4,$5::jsonb,'[]'::jsonb,$7,$6::uuid[]
-	WHERE (SELECT count(*) FROM kept)+(SELECT count(*) FROM written)=cardinality($6::uuid[])
-	ON CONFLICT (goal_id) DO UPDATE SET
-	    goal_version=EXCLUDED.goal_version, policy_revision=EXCLUDED.policy_revision,
-	    computed_at=EXCLUDED.computed_at, topics=EXCLUDED.topics, evidence=EXCLUDED.evidence,
-	    truncated=EXCLUDED.truncated, evidence_refs=EXCLUDED.evidence_refs`

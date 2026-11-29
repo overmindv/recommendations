@@ -282,14 +282,38 @@ JSON, лимиты и безопасные ошибки; benchmark исполь�
 
 [Сценарии и сравнение с фиксированной программой](docs/plan-evaluation.md).
 
-## Jet: общая конвенция OVM-341
+## Генерация PostgreSQL-запросов
 
-Jet закреплён в `go.mod` на `v2.15.0`; CLI объявлен через `tool` и запускается
-командой `go tool jet`. Это сохраняет версию при `go mod tidy` до переноса SQL.
-Перевод repository на сгенерированные таблицы выполняется отдельно в OVM-343.
-Модели читаются из live-схемы БД владельца после миграций, коммитятся и не
-редактируются вручную. Целевой каталог: `internal/adapter/postgres/generated`.
-Сервисный `make jet-generate` и drift gate добавляются при переносе SQL;
-в OVM-341 рабочий эталон генерации и `make jet-check` реализованы в Parker.
+Jet закреплён на `v2.15.0`; CLI объявлен в `go.mod` через `tool`.
+Генератор читает мигрированную схему Recommendations в PostgreSQL 17.
+`JET_SCHEMA` по умолчанию равен `public`. Generated-модели, таблицы и представления
+хранятся в `internal/adapter/postgres/generated/{model,table,view}`.
+`goose_db_version` исключена из генерации.
 
-Порядок генерации и проверки дрейфа: [конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
+```sh
+make jet-db
+export JET_DATABASE_DSN='postgres://recommendations_jet_test@127.0.0.1:55438/recommendations_jet_test?sslmode=disable'
+make jet-generate
+make jet-check
+```
+
+`make jet-db` поднимает отдельную fixture Compose на loopback и применяет
+миграции. DSN передаётся генератору через окружение. Генерация сначала проверяет
+файлы во временном каталоге. `make jet-check` сравнивает их с checked-in моделями
+без записи в generated-каталог. CI выполняет сравнение после миграций.
+При изменении схемы повторите команды и закоммитьте generated вместе с миграцией.
+
+Jet собирает параметризованные команды по generated columns с `FromSchema("")`.
+pgx выполняет команды в существующих транзакциях с `search_path` соединения.
+Бинарный `CopyFrom` берёт имена таблиц и столбцов из generated-схемы. Для
+динамической пагинации `FETCH FIRST` и `OFFSET_e` сохраняют ошибку PostgreSQL
+на отрицательных значениях. Предикаты частичных индексов и выражения очередей
+сохраняют SQL-константы для generic plans.
+
+Фрагменты PostgreSQL в Jet-выражениях включают advisory locks, часы, арифметику
+интервалов, операторы JSONB, set-returning функции, агрегатные `FILTER` и
+`ORDER BY`, а также системный столбец `ctid`. Для явного барьера CTE адаптер
+сохраняет `AS MATERIALIZED`, которого нет в API Jet v2.15. Полные runtime
+DML-команды строятся через Jet. DDL остаётся в миграциях.
+
+[Общая конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).

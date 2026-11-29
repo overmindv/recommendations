@@ -5,8 +5,11 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 	"github.com/overmindv/recommendations/internal/ranking"
 )
@@ -49,17 +52,61 @@ func applyResourceFeedback(ctx context.Context, pool *pgxpool.Pool, goal string,
 }
 
 func readDifficultyHints(ctx context.Context, tx pgx.Tx, goal string, topics []string, now time.Time) (map[string]int, error) {
-	rows, err := tx.Query(ctx, `
-		WITH recent AS MATERIALIZED (
-		    SELECT plan_version,ordinal,action,accepted_at,request_id
-		    FROM study_plan_feedback WHERE goal_id=$1 AND action IN ('too_easy','too_hard')
-		      AND accepted_at >= $3::timestamptz-interval '7 days'
-		    ORDER BY accepted_at DESC,request_id LIMIT 128
+	studyPlanFeedback := table.StudyPlanFeedback.FromSchema("")
+	recent := pg.CTE("recent").
+		AS(
+			pg.SELECT(
+				studyPlanFeedback.PlanVersion.AS("plan_version"),
+				studyPlanFeedback.Ordinal.AS("ordinal"),
+				studyPlanFeedback.Action.AS("action"),
+				studyPlanFeedback.AcceptedAt.AS("accepted_at"),
+				studyPlanFeedback.RequestID.AS("request_id"),
+			).
+				FROM(studyPlanFeedback).
+				WHERE(
+					pg.AND(
+						studyPlanFeedback.GoalID.EQ(pg.StringExp(db.Param(goal))),
+						studyPlanFeedback.Action.IN(pg.RawString("'too_easy'"), pg.RawString("'too_hard'")),
+						studyPlanFeedback.AcceptedAt.GT_EQ(
+							pg.TimestampzExp(pg.BinaryOperator(pg.CAST(db.Param(now)).AS_TIMESTAMPZ(), pg.INTERVAL(7, pg.DAY), "-")),
+						),
+					),
+				).
+				ORDER_BY(studyPlanFeedback.AcceptedAt.DESC(), studyPlanFeedback.RequestID.ASC()).
+				LIMIT(128),
 		)
-		SELECT DISTINCT ON (i.topic_id) i.topic_id::text,CASE WHEN f.action='too_easy' THEN 1 ELSE -1 END
-		FROM recent AS f JOIN study_plan_items AS i
-		  ON i.goal_id=$1 AND i.plan_version=f.plan_version AND i.ordinal=f.ordinal
-		WHERE i.topic_id=ANY($2::uuid[]) ORDER BY i.topic_id,f.accepted_at DESC,f.request_id`, goal, topics, now)
+	f := recent.ALIAS("f")
+	studyPlanItems := table.StudyPlanItems.FromSchema("").AS("i")
+	stmt := db.Materialized(
+		pg.WITH(recent)(
+			pg.SELECT(
+				pg.CAST(studyPlanItems.TopicID).AS_TEXT(),
+				pg.CASE().
+					WHEN(pg.StringColumn("action").From(f).EQ(pg.RawString("'too_easy'"))).
+					THEN(pg.RawInt("1")).
+					ELSE(pg.RawInt("-1")),
+			).
+				DISTINCT(studyPlanItems.TopicID).
+				FROM(
+					f.INNER_JOIN(
+						studyPlanItems,
+						pg.AND(
+							studyPlanItems.GoalID.EQ(pg.StringExp(db.Param(goal))),
+							studyPlanItems.PlanVersion.EQ(pg.IntegerColumn("plan_version").From(f)),
+							studyPlanItems.Ordinal.EQ(pg.IntegerColumn("ordinal").From(f)),
+						),
+					),
+				).
+				WHERE(studyPlanItems.TopicID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(topics)).AS("uuid[]"))))).
+				ORDER_BY(
+					studyPlanItems.TopicID.ASC(),
+					pg.TimestampzColumn("accepted_at").From(f).DESC(),
+					pg.StringColumn("request_id").From(f).ASC(),
+				),
+		),
+		"recent",
+	)
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -87,12 +134,27 @@ func readCooldowns(ctx context.Context, tx pgx.Tx, goal string, candidates []pla
 			kinds, ids = append(kinds, string(row.Kind)), append(ids, row.ID)
 		}
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT c.kind,c.resource_id::text
-		FROM unnest($2::text[],$3::uuid[]) AS candidate(kind,id)
-		JOIN study_plan_resource_cooldowns AS c
-		  ON c.goal_id=$1 AND c.kind=candidate.kind AND c.resource_id=candidate.id
-		WHERE c.expires_at>$4`, goal, kinds, ids, now)
+	candidate := pg.LATERAL(
+		pg.SELECT(
+			pg.Func("unnest", pg.CAST(db.Param(kinds)).AS_TEXT_ARRAY()).AS("kind"),
+			pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(ids)).AS("uuid[]"))).AS("id"),
+		),
+	).
+		AS("candidate")
+	studyPlanResourceCooldowns := table.StudyPlanResourceCooldowns.FromSchema("").AS("c")
+	stmt := pg.SELECT(studyPlanResourceCooldowns.Kind, pg.CAST(studyPlanResourceCooldowns.ResourceID).AS_TEXT()).
+		FROM(
+			candidate.INNER_JOIN(
+				studyPlanResourceCooldowns,
+				pg.AND(
+					studyPlanResourceCooldowns.GoalID.EQ(pg.StringExp(db.Param(goal))),
+					studyPlanResourceCooldowns.Kind.EQ(pg.StringColumn("kind").From(candidate)),
+					studyPlanResourceCooldowns.ResourceID.EQ(pg.StringColumn("id").From(candidate)),
+				),
+			),
+		).
+		WHERE(studyPlanResourceCooldowns.ExpiresAt.GT(pg.TimestampzExp(db.Param(now))))
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}

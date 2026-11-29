@@ -52,3 +52,14 @@ migrate-up:
 
 $(GOLANGCI_LINT):
 	GOBIN="$(LOCAL_BIN)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4
+
+.PHONY: jet-db jet-generate jet-check
+jet-db:
+	docker compose -f compose.jet.yaml up -d --wait
+	go run ./internal/cmd/jetdb
+
+jet-generate:
+	@sh scripts/jet.sh generate
+
+jet-check:
+	@sh scripts/jet.sh check

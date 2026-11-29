@@ -7,7 +7,10 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 	"github.com/overmindv/recommendations/internal/planner"
 )
@@ -25,14 +28,17 @@ func (r *Retention) inspect(ctx context.Context, actor, goal string, version int
 }
 
 func (r *Retention) read(ctx context.Context, tx pgx.Tx, actor, goal string, version int64, lock bool) (reviewView, error) {
-	query := "SELECT version,target_topics,weekly_minutes,active FROM learner_goals WHERE id=$1 AND user_id=$2"
-	if lock {
-		query += " FOR UPDATE"
-	}
 	var view reviewView
 	var topics []string
 	var active bool
-	err := tx.QueryRow(ctx, query, goal, actor).Scan(&view.plan.GoalVersion, &topics, &view.budget, &active)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := pg.SELECT(learnerGoals.Version, learnerGoals.TargetTopics, learnerGoals.WeeklyMinutes, learnerGoals.Active).
+		FROM(learnerGoals).
+		WHERE(pg.AND(learnerGoals.ID.EQ(pg.StringExp(db.Param(goal))), learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor)))))
+	if lock {
+		stmt.FOR(pg.UPDATE())
+	}
+	err := db.QueryRow(ctx, tx, stmt).Scan(&view.plan.GoalVersion, &topics, &view.budget, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return reviewView{}, learnergoals.ErrNotFound
 	}
@@ -98,21 +104,58 @@ func reviewTopics(scores []Topic, checks map[string]*ReviewCheck, now time.Time,
 	return items
 }
 
-const reviewChecksSQL = `
-	SELECT c.topic_id::text,c.due_at,c.assigned_at,c.expires_at,c.task_id::text,c.task_version_id::text,c.estimated_minutes,
-	       o.verdict,o.graded_at,o.topic_ids,o.topic_weights
-	FROM retention_checks AS c
-	LEFT JOIN LATERAL (
-	    SELECT verdict,graded_at,topic_ids,topic_weights,task_version_id
-	    FROM learning_task_outcomes
-	    WHERE learner_id=$1 AND task_id=c.task_id AND evidence_kind='independent' AND graded_at <= $4
-	    ORDER BY graded_at,submission_id LIMIT 1
-	) AS o ON o.graded_at >= c.assigned_at AND o.graded_at < c.expires_at
-	      AND o.task_version_id=c.task_version_id AND c.topic_id=ANY(o.topic_ids)
-	WHERE c.goal_id=$2 AND c.goal_version=$3`
-
 func readReviewChecks(ctx context.Context, tx pgx.Tx, actor, goal string, version int64, now time.Time) (map[string]*ReviewCheck, error) {
-	rows, err := tx.Query(ctx, reviewChecksSQL, actor, goal, version, now)
+	retentionChecks := table.RetentionChecks.FromSchema("").AS("c")
+	learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+	o := pg.LATERAL(
+		pg.SELECT(
+			learningTaskOutcomes.Verdict.AS("verdict"),
+			learningTaskOutcomes.GradedAt.AS("graded_at"),
+			learningTaskOutcomes.TopicIds.AS("topic_ids"),
+			learningTaskOutcomes.TopicWeights.AS("topic_weights"),
+			learningTaskOutcomes.TaskVersionID.AS("task_version_id"),
+		).
+			FROM(learningTaskOutcomes).
+			WHERE(
+				pg.AND(
+					learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(actor))),
+					learningTaskOutcomes.TaskID.EQ(retentionChecks.TaskID),
+					learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+					learningTaskOutcomes.GradedAt.LT_EQ(pg.TimestampzExp(db.Param(now))),
+				),
+			).
+			ORDER_BY(learningTaskOutcomes.GradedAt.ASC(), learningTaskOutcomes.SubmissionID.ASC()).
+			LIMIT(1),
+	).
+		AS("o")
+	stmt := pg.SELECT(
+		pg.CAST(retentionChecks.TopicID).AS_TEXT(),
+		retentionChecks.DueAt,
+		retentionChecks.AssignedAt,
+		retentionChecks.ExpiresAt,
+		pg.CAST(retentionChecks.TaskID).AS_TEXT(),
+		pg.CAST(retentionChecks.TaskVersionID).AS_TEXT(),
+		retentionChecks.EstimatedMinutes,
+		pg.StringColumn("verdict").From(o),
+		pg.TimestampzColumn("graded_at").From(o),
+		pg.StringArrayColumn("topic_ids").From(o),
+		pg.IntegerArrayColumn("topic_weights").From(o),
+	).
+		FROM(
+			retentionChecks.LEFT_JOIN(
+				o,
+				pg.AND(
+					pg.TimestampzColumn("graded_at").From(o).GT_EQ(retentionChecks.AssignedAt),
+					pg.TimestampzColumn("graded_at").From(o).LT(retentionChecks.ExpiresAt),
+					pg.StringColumn("task_version_id").From(o).EQ(retentionChecks.TaskVersionID),
+					retentionChecks.TopicID.EQ(pg.ANY(pg.StringArrayColumn("topic_ids").From(o))),
+				),
+			),
+		).
+		WHERE(
+			pg.AND(retentionChecks.GoalID.EQ(pg.StringExp(db.Param(goal))), retentionChecks.GoalVersion.EQ(pg.IntExp(db.Param(version)))),
+		)
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -143,17 +186,43 @@ func readReviewChecks(ctx context.Context, tx pgx.Tx, actor, goal string, versio
 
 func saveReviewCheck(ctx context.Context, tx pgx.Tx, goal, topic string, version int64, c ReviewCheck) error {
 	// Закрепления старой версии цели больше недоступны. Независимые оценки не удаляются.
-	if _, err := tx.Exec(ctx, "DELETE FROM retention_checks WHERE goal_id=$1 AND goal_version<>$2", goal, version); err != nil {
+	retentionChecks := table.RetentionChecks.FromSchema("")
+	stmt := retentionChecks.DELETE().
+		WHERE(
+			pg.AND(
+				retentionChecks.GoalID.EQ(pg.StringExp(db.Param(goal))),
+				retentionChecks.GoalVersion.NOT_EQ(pg.IntExp(db.Param(version))),
+			),
+		)
+	if _, err := db.ExecStmt(ctx, tx, stmt); err != nil {
 		return fmt.Errorf("retire old review checks: %w", err)
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO retention_checks (goal_id,topic_id,goal_version,due_at,assigned_at,expires_at,task_id,task_version_id,estimated_minutes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		ON CONFLICT (goal_id,topic_id) DO UPDATE
-		SET goal_version=EXCLUDED.goal_version,due_at=EXCLUDED.due_at,assigned_at=EXCLUDED.assigned_at,
-		    expires_at=EXCLUDED.expires_at,task_id=EXCLUDED.task_id,task_version_id=EXCLUDED.task_version_id,
-		    estimated_minutes=EXCLUDED.estimated_minutes`,
-		goal, topic, version, c.DueAt, c.AssignedAt, c.ExpiresAt, c.TaskID, c.VersionID, c.Minutes)
+	retentionChecks2 := table.RetentionChecks.FromSchema("")
+	stmt2 := retentionChecks2.INSERT(
+		retentionChecks2.GoalID,
+		retentionChecks2.TopicID,
+		retentionChecks2.GoalVersion,
+		retentionChecks2.DueAt,
+		retentionChecks2.AssignedAt,
+		retentionChecks2.ExpiresAt,
+		retentionChecks2.TaskID,
+		retentionChecks2.TaskVersionID,
+		retentionChecks2.EstimatedMinutes,
+	).
+		VALUES(goal, topic, version, c.DueAt, c.AssignedAt, c.ExpiresAt, c.TaskID, c.VersionID, c.Minutes).
+		ON_CONFLICT(retentionChecks2.GoalID, retentionChecks2.TopicID).
+		DO_UPDATE(
+			pg.SET(
+				retentionChecks2.GoalVersion.SET(retentionChecks2.EXCLUDED.GoalVersion),
+				retentionChecks2.DueAt.SET(retentionChecks2.EXCLUDED.DueAt),
+				retentionChecks2.AssignedAt.SET(retentionChecks2.EXCLUDED.AssignedAt),
+				retentionChecks2.ExpiresAt.SET(retentionChecks2.EXCLUDED.ExpiresAt),
+				retentionChecks2.TaskID.SET(retentionChecks2.EXCLUDED.TaskID),
+				retentionChecks2.TaskVersionID.SET(retentionChecks2.EXCLUDED.TaskVersionID),
+				retentionChecks2.EstimatedMinutes.SET(retentionChecks2.EXCLUDED.EstimatedMinutes),
+			),
+		)
+	_, err := db.ExecStmt(ctx, tx, stmt2)
 	if err != nil {
 		return fmt.Errorf("save review check: %w", err)
 	}

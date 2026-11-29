@@ -7,7 +7,10 @@ import (
 	"slices"
 	"sort"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 )
 
@@ -36,11 +39,25 @@ func (s *Store) ApplyChanges(ctx context.Context, expected State, page ChangePag
 		next := through != st.Through || st.ReplayWatermark != nil
 		st.Through = through
 		st.ReplayWatermark = nil
+		catalogProjectionState := table.CatalogProjectionState.FromSchema("")
+		stmt := catalogProjectionState.UPDATE(catalogProjectionState.LastSyncedAt).
+			SET(db.StatementTimestamp()).
+			WHERE(
+				pg.AND(
+					catalogProjectionState.Singleton,
+					pg.OR(
+						catalogProjectionState.LastSyncedAt.IS_NULL(),
+						catalogProjectionState.LastSyncedAt.LT(pg.TimestampzExp(pg.BinaryOperator(
+							db.StatementTimestamp(),
+							pg.INTERVAL(5, pg.SECOND),
+							"-",
+						))),
+					),
+				),
+			)
 		if page.More {
 			st.ReplayWatermark = &w
-		} else if _, err := tx.Exec(ctx, `
-			UPDATE catalog_projection_state SET last_synced_at=statement_timestamp()
-			WHERE singleton AND (last_synced_at IS NULL OR last_synced_at<statement_timestamp()-interval '5 seconds')`); err != nil {
+		} else if _, err := db.ExecStmt(ctx, tx, stmt); err != nil {
 			return false, err
 		}
 
@@ -84,19 +101,43 @@ func applyEvents(ctx context.Context, tx pgx.Tx, st State, through int64, events
 		}
 		seen[event.ID] = fingerprint
 		queued = append(queued, event)
-		batch.Queue(`INSERT INTO catalog_projection_inbox(event_id,revision,fingerprint)
-			VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, event.ID, event.Revision, fingerprint[:])
+		catalogProjectionInbox := table.CatalogProjectionInbox.FromSchema("")
+		stmt := catalogProjectionInbox.INSERT(
+			catalogProjectionInbox.EventID,
+			catalogProjectionInbox.Revision,
+			catalogProjectionInbox.Fingerprint,
+		).
+			VALUES(event.ID, event.Revision, fingerprint[:]).
+			ON_CONFLICT().
+			DO_NOTHING()
+		db.Queue(batch, stmt)
 
 		r := event.Record
 		if r.Kind == kindTopic && !r.Tombstone {
-			batch.Queue(`SELECT COALESCE((SELECT tombstone FROM catalog_projected_topics
-				WHERE generation=$1 AND topic_id=$2 AND revision<$3),false)`, st.ActiveGeneration, r.TopicID, event.Revision)
+			catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("")
+			stmt2 := pg.SELECT(
+				pg.COALESCE(
+					pg.WRAP(
+						pg.SELECT(catalogProjectedTopics.Tombstone).
+							FROM(catalogProjectedTopics).
+							WHERE(
+								pg.AND(
+									catalogProjectedTopics.Generation.EQ(pg.IntExp(db.Param(st.ActiveGeneration))),
+									catalogProjectedTopics.TopicID.EQ(pg.StringExp(db.Param(r.TopicID))),
+									catalogProjectedTopics.Revision.LT(pg.IntExp(db.Param(event.Revision))),
+								),
+							),
+					),
+					pg.RawBool("FALSE"),
+				),
+			)
+			db.Queue(batch, stmt2)
 		}
-		query, args, err := recordQuery(st.ActiveGeneration, event.Row, true)
+		record, err := recordStatement(st.ActiveGeneration, event.Row, true)
 		if err != nil {
 			return err
 		}
-		batch.Queue(query, args...)
+		db.Queue(batch, record)
 	}
 	if len(queued) == 0 {
 		return nil

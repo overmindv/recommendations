@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	completionqueue "github.com/overmindv/recommendations/internal/completion/queue"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -34,7 +37,12 @@ type RebuildBase struct {
 	Plan   View
 }
 
-const readyRebuildAt = "GREATEST(available_at, COALESCE(retry_at, '-infinity'::timestamptz), COALESCE(leased_until, '-infinity'::timestamptz))"
+// Фиксированный литерал сохраняет выражение индексов очереди в generic plan.
+func rebuildReadyAt(queue *table.StudyPlanRebuildsTable) pg.TimestampzExpression {
+	never := pg.RawTimestampz("'-infinity'::timestamptz")
+
+	return pg.TimestampzExp(pg.GREATEST(queue.AvailableAt, pg.COALESCE(queue.RetryAt, never), pg.COALESCE(queue.LeasedUntil, never)))
+}
 
 func (p Postgres) WithManualRebuildsOnly() *Postgres {
 	p.manualRebuildsOnly = true
@@ -46,24 +54,53 @@ func (p *Postgres) ClaimRebuild(ctx context.Context, lifetime time.Duration) (Re
 	if lifetime < time.Second || lifetime > 5*time.Minute {
 		return RebuildJob{}, false, ErrInvalid
 	}
-	scope := ""
-	if p.manualRebuildsOnly {
-		scope = "priority AND "
-	}
 	var job RebuildJob
-	err := p.pool.QueryRow(ctx, `
-		WITH ready AS (
-		    SELECT goal_id FROM study_plan_rebuilds
-		    WHERE `+scope+readyRebuildAt+` <= statement_timestamp()
-		    ORDER BY `+readyRebuildAt+`, goal_id LIMIT 1 FOR UPDATE SKIP LOCKED
-		), claimed AS (
-		    UPDATE study_plan_rebuilds AS q SET lease_token=gen_random_uuid(),
-		        leased_until=statement_timestamp()+$1::bigint*interval '1 microsecond'
-		    FROM ready WHERE q.goal_id=ready.goal_id
-		    RETURNING q.goal_id,q.lease_token,q.revision
+	studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("")
+	readyAt := rebuildReadyAt(studyPlanRebuilds)
+	filter := readyAt.LT_EQ(db.StatementTimestamp())
+	if p.manualRebuildsOnly {
+		filter = studyPlanRebuilds.Priority.AND(filter)
+	}
+	ready := pg.CTE("ready").AS(
+		pg.SELECT(studyPlanRebuilds.GoalID.AS("goal_id")).
+			FROM(studyPlanRebuilds).
+			WHERE(filter).
+			ORDER_BY(readyAt.ASC(), studyPlanRebuilds.GoalID.ASC()).
+			LIMIT(1).
+			FOR(pg.UPDATE().SKIP_LOCKED()),
+	)
+	studyPlanRebuilds2 := table.StudyPlanRebuilds.FromSchema("").AS("q")
+	claimed := pg.CTE("claimed").
+		AS(
+			studyPlanRebuilds2.UPDATE(studyPlanRebuilds2.LeaseToken, studyPlanRebuilds2.LeasedUntil).
+				SET(
+					pg.StringExp(pg.Func("gen_random_uuid")),
+					pg.BinaryOperator(
+						db.StatementTimestamp(),
+						pg.BinaryOperator(pg.CAST(db.Param(lifetime.Microseconds())).AS_BIGINT(), pg.INTERVAL(1, pg.MICROSECOND), "*"),
+						"+",
+					),
+				).
+				FROM(ready).
+				WHERE(studyPlanRebuilds2.GoalID.EQ(pg.StringColumn("goal_id").From(ready))).
+				RETURNING(
+					studyPlanRebuilds2.GoalID.AS("goal_id"),
+					studyPlanRebuilds2.LeaseToken.AS("lease_token"),
+					studyPlanRebuilds2.Revision.AS("revision"),
+				),
 		)
-		SELECT c.goal_id::text,g.user_id::text,c.lease_token::text,c.revision
-		FROM claimed AS c JOIN learner_goals AS g ON g.id=c.goal_id`, lifetime.Microseconds()).
+	c := claimed.ALIAS("c")
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	stmt := pg.WITH(ready, claimed)(
+		pg.SELECT(
+			pg.CAST(pg.StringColumn("goal_id").From(c)).AS_TEXT(),
+			pg.CAST(learnerGoals.UserID).AS_TEXT(),
+			pg.CAST(pg.StringColumn("lease_token").From(c)).AS_TEXT(),
+			pg.IntegerColumn("revision").From(c),
+		).
+			FROM(c.INNER_JOIN(learnerGoals, learnerGoals.ID.EQ(pg.StringColumn("goal_id").From(c)))),
+	)
+	err := db.QueryRow(ctx, p.pool, stmt).
 		Scan(&job.GoalID, &job.Actor, &job.Token, &job.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RebuildJob{}, false, nil
@@ -79,12 +116,34 @@ func (p *Postgres) ReleaseRebuild(ctx context.Context, job RebuildJob, retry tim
 	if !job.valid() || retry < 0 || retry > 5*time.Minute {
 		return ErrInvalid
 	}
-	_, err := p.pool.Exec(ctx, `
-		UPDATE study_plan_rebuilds
-		SET lease_token=NULL,leased_until=NULL,
-		    retry_at=CASE WHEN revision=$3 AND $4::bigint>0
-		        THEN statement_timestamp()+$4::bigint*interval '1 microsecond' ELSE retry_at END
-		WHERE goal_id=$1 AND lease_token=$2`, job.GoalID, job.Token, job.Revision, retry.Microseconds())
+	studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("")
+	stmt := studyPlanRebuilds.UPDATE(studyPlanRebuilds.LeaseToken, studyPlanRebuilds.LeasedUntil, studyPlanRebuilds.RetryAt).
+		SET(
+			pg.NULL,
+			pg.NULL,
+			pg.CASE().
+				WHEN(
+					pg.AND(
+						studyPlanRebuilds.Revision.EQ(pg.IntExp(db.Param(job.Revision))),
+						pg.CAST(db.Param(retry.Microseconds())).AS_BIGINT().GT(pg.RawInt("0")),
+					),
+				).
+				THEN(
+					pg.BinaryOperator(
+						db.StatementTimestamp(),
+						pg.BinaryOperator(pg.CAST(db.Param(retry.Microseconds())).AS_BIGINT(), pg.INTERVAL(1, pg.MICROSECOND), "*"),
+						"+",
+					),
+				).
+				ELSE(studyPlanRebuilds.RetryAt),
+		).
+		WHERE(
+			pg.AND(
+				studyPlanRebuilds.GoalID.EQ(pg.StringExp(db.Param(job.GoalID))),
+				studyPlanRebuilds.LeaseToken.EQ(pg.StringExp(db.Param(job.Token))),
+			),
+		)
+	_, err := db.ExecStmt(ctx, p.pool, stmt)
 
 	return err
 }
@@ -205,8 +264,17 @@ type rebuildExecutor interface {
 }
 
 func acknowledgeRebuild(ctx context.Context, q rebuildExecutor, job RebuildJob) error {
-	tag, err := q.Exec(ctx, `DELETE FROM study_plan_rebuilds WHERE goal_id=$1 AND lease_token=$2
-		AND revision=$3 AND leased_until>statement_timestamp()`, job.GoalID, job.Token, job.Revision)
+	studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("")
+	stmt := studyPlanRebuilds.DELETE().
+		WHERE(
+			pg.AND(
+				studyPlanRebuilds.GoalID.EQ(pg.StringExp(db.Param(job.GoalID))),
+				studyPlanRebuilds.LeaseToken.EQ(pg.StringExp(db.Param(job.Token))),
+				studyPlanRebuilds.Revision.EQ(pg.IntExp(db.Param(job.Revision))),
+				studyPlanRebuilds.LeasedUntil.GT(db.StatementTimestamp()),
+			),
+		)
+	tag, err := db.ExecStmt(ctx, q, stmt)
 	if err != nil {
 		return err
 	}
@@ -218,13 +286,22 @@ func acknowledgeRebuild(ctx context.Context, q rebuildExecutor, job RebuildJob) 
 }
 
 func checkRebuildLease(ctx context.Context, tx pgx.Tx, job RebuildJob, lock bool) error {
-	query := `SELECT true FROM study_plan_rebuilds WHERE goal_id=$1 AND lease_token=$2
-		AND revision=$3 AND leased_until>statement_timestamp()`
+	studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("")
+	stmt := pg.SELECT(pg.RawBool("TRUE")).
+		FROM(studyPlanRebuilds).
+		WHERE(
+			pg.AND(
+				studyPlanRebuilds.GoalID.EQ(pg.StringExp(db.Param(job.GoalID))),
+				studyPlanRebuilds.LeaseToken.EQ(pg.StringExp(db.Param(job.Token))),
+				studyPlanRebuilds.Revision.EQ(pg.IntExp(db.Param(job.Revision))),
+				studyPlanRebuilds.LeasedUntil.GT(db.StatementTimestamp()),
+			),
+		)
 	if lock {
-		query += " FOR UPDATE"
+		stmt.FOR(pg.UPDATE())
 	}
 	var found bool
-	err := tx.QueryRow(ctx, query, job.GoalID, job.Token, job.Revision).Scan(&found)
+	err := db.QueryRow(ctx, tx, stmt).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLeaseLost
 	}

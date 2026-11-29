@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 )
 
@@ -55,10 +58,26 @@ func (p *Postgres) SubmitFeedback(ctx context.Context, actor, goal string, in Fe
 		}
 		if in.Action != FeedbackResume {
 			var limit bool
-			err = tx.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM study_plan_feedback
-				    WHERE goal_id=$1 AND accepted_at>=statement_timestamp()-interval '1 hour'
-				    ORDER BY accepted_at DESC OFFSET $2 LIMIT 1)`, goal, maxFeedbackPerHour-1).Scan(&limit)
+			studyPlanFeedback := table.StudyPlanFeedback.FromSchema("")
+			stmt := pg.SELECT(
+				pg.EXISTS(
+					pg.SELECT(pg.RawInt("1")).
+						FROM(studyPlanFeedback).
+						WHERE(
+							pg.AND(
+								studyPlanFeedback.GoalID.EQ(pg.StringExp(db.Param(goal))),
+								studyPlanFeedback.AcceptedAt.GT_EQ(pg.TimestampzExp(pg.BinaryOperator(
+									db.StatementTimestamp(),
+									pg.INTERVAL(1, pg.HOUR),
+									"-",
+								))),
+							),
+						).
+						ORDER_BY(studyPlanFeedback.AcceptedAt.DESC()).
+						LIMIT(1).OFFSET_e(pg.IntExp(db.Param(maxFeedbackPerHour - 1))),
+				),
+			)
+			err = db.QueryRow(ctx, tx, stmt).Scan(&limit)
 			if err != nil {
 				return err
 			}
@@ -72,10 +91,19 @@ func (p *Postgres) SubmitFeedback(ctx context.Context, actor, goal string, in Fe
 		receipt = FeedbackReceipt{RequestID: in.RequestID, PlanVersion: in.PlanVersion, Action: in.Action,
 			Ordinal: in.Ordinal, WeeklyMinutes: in.WeeklyMinutes}
 
-		return tx.QueryRow(ctx, `
-			INSERT INTO study_plan_feedback (goal_id,request_id,plan_version,action,ordinal,weekly_minutes)
-			VALUES ($1,$2,$3,$4,$5,$6) RETURNING accepted_at`,
-			goal, in.RequestID, in.PlanVersion, in.Action, in.Ordinal, in.WeeklyMinutes).Scan(&receipt.AcceptedAt)
+		studyPlanFeedback2 := table.StudyPlanFeedback.FromSchema("")
+		stmt2 := studyPlanFeedback2.INSERT(
+			studyPlanFeedback2.GoalID,
+			studyPlanFeedback2.RequestID,
+			studyPlanFeedback2.PlanVersion,
+			studyPlanFeedback2.Action,
+			studyPlanFeedback2.Ordinal,
+			studyPlanFeedback2.WeeklyMinutes,
+		).
+			VALUES(goal, in.RequestID, in.PlanVersion, in.Action, in.Ordinal, in.WeeklyMinutes).
+			RETURNING(studyPlanFeedback2.AcceptedAt)
+
+		return db.QueryRow(ctx, tx, stmt2).Scan(&receipt.AcceptedAt)
 	})
 	if err != nil {
 		return FeedbackReceipt{}, fmt.Errorf("save study plan feedback: %w", err)
@@ -86,9 +114,22 @@ func (p *Postgres) SubmitFeedback(ctx context.Context, actor, goal string, in Fe
 
 func readFeedback(ctx context.Context, tx pgx.Tx, goal, request string) (FeedbackReceipt, error) {
 	out := FeedbackReceipt{RequestID: request}
-	err := tx.QueryRow(ctx, `
-		SELECT plan_version,action,ordinal,weekly_minutes,accepted_at FROM study_plan_feedback
-		WHERE goal_id=$1 AND request_id=$2`, goal, request).
+	studyPlanFeedback := table.StudyPlanFeedback.FromSchema("")
+	stmt := pg.SELECT(
+		studyPlanFeedback.PlanVersion,
+		studyPlanFeedback.Action,
+		studyPlanFeedback.Ordinal,
+		studyPlanFeedback.WeeklyMinutes,
+		studyPlanFeedback.AcceptedAt,
+	).
+		FROM(studyPlanFeedback).
+		WHERE(
+			pg.AND(
+				studyPlanFeedback.GoalID.EQ(pg.StringExp(db.Param(goal))),
+				studyPlanFeedback.RequestID.EQ(pg.StringExp(db.Param(request))),
+			),
+		)
+	err := db.QueryRow(ctx, tx, stmt).
 		Scan(&out.PlanVersion, &out.Action, &out.Ordinal, &out.WeeklyMinutes, &out.AcceptedAt)
 
 	return out, err
@@ -131,31 +172,96 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, actor, goal string, source So
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO study_plan_feedback_state AS s (goal_id,paused_at,budget_from_plan,budget_goal_version)
-		VALUES ($1,CASE WHEN $2='pause' THEN statement_timestamp() ELSE $3::timestamptz END,
-		        CASE WHEN $4::bigint>0 THEN $5 ELSE 0 END,$4)
-		ON CONFLICT (goal_id) DO UPDATE SET revision=s.revision+1,
-		    paused_at=CASE WHEN $2='resume' THEN NULL ELSE EXCLUDED.paused_at END,
-		    budget_from_plan=CASE WHEN $4>0 THEN EXCLUDED.budget_from_plan ELSE s.budget_from_plan END,
-		    budget_goal_version=CASE WHEN $4>0 THEN EXCLUDED.budget_goal_version ELSE s.budget_goal_version END`,
-		goal, in.Action, paused, budgetVersion, in.PlanVersion); err != nil {
+	studyPlanFeedbackState := table.StudyPlanFeedbackState.FromSchema("").AS("s")
+	newBudgetVersion := studyPlanFeedbackState.EXCLUDED.BudgetGoalVersion
+	budgetChanged := newBudgetVersion.GT(pg.RawInt("0"))
+	stmt := studyPlanFeedbackState.INSERT(
+		studyPlanFeedbackState.GoalID,
+		studyPlanFeedbackState.PausedAt,
+		studyPlanFeedbackState.BudgetFromPlan,
+		studyPlanFeedbackState.BudgetGoalVersion,
+	).
+		VALUES(
+			goal,
+			pg.CASE().
+				WHEN(pg.StringExp(db.Param(in.Action)).EQ(pg.RawString("'pause'"))).
+				THEN(db.StatementTimestamp()).
+				ELSE(pg.CAST(db.Param(paused)).AS_TIMESTAMPZ()),
+			pg.CASE().
+				WHEN(pg.CAST(db.Param(budgetVersion)).AS_BIGINT().GT(pg.RawInt("0"))).
+				THEN(db.Param(in.PlanVersion)).
+				ELSE(pg.RawInt("0")),
+			budgetVersion,
+		).
+		ON_CONFLICT(studyPlanFeedbackState.GoalID).
+		DO_UPDATE(
+			pg.SET(
+				studyPlanFeedbackState.Revision.SET(studyPlanFeedbackState.Revision.ADD(pg.RawInt("1"))),
+				studyPlanFeedbackState.PausedAt.SET(
+					pg.TimestampzExp(
+						pg.CASE().
+							WHEN(pg.StringExp(db.Param(in.Action)).EQ(pg.RawString("'resume'"))).
+							THEN(pg.NULL).
+							ELSE(studyPlanFeedbackState.EXCLUDED.PausedAt),
+					),
+				),
+				studyPlanFeedbackState.BudgetFromPlan.SET(
+					pg.IntExp(
+						pg.CASE().
+							WHEN(budgetChanged).
+							THEN(studyPlanFeedbackState.EXCLUDED.BudgetFromPlan).
+							ELSE(studyPlanFeedbackState.BudgetFromPlan),
+					),
+				),
+				studyPlanFeedbackState.BudgetGoalVersion.SET(
+					pg.IntExp(
+						pg.CASE().
+							WHEN(budgetChanged).
+							THEN(newBudgetVersion).
+							ELSE(studyPlanFeedbackState.BudgetGoalVersion),
+					),
+				),
+			),
+		)
+	if _, err := db.ExecStmt(ctx, tx, stmt); err != nil {
 		return err
 	}
 	if in.Action == FeedbackPause {
-		_, err := tx.Exec(ctx, "DELETE FROM study_plan_rebuilds WHERE goal_id=$1", goal)
+		studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("")
+		stmt2 := studyPlanRebuilds.DELETE().WHERE(studyPlanRebuilds.GoalID.EQ(pg.StringExp(db.Param(goal))))
+		_, err := db.ExecStmt(ctx, tx, stmt2)
 
 		return err
 	}
 	if paused != nil && in.Action != FeedbackResume {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO study_plan_rebuilds AS q (goal_id,first_requested_at,requested_at,available_at,priority)
-		VALUES ($1,statement_timestamp(),statement_timestamp(),statement_timestamp(),true)
-		ON CONFLICT (goal_id) DO UPDATE SET revision=q.revision+1,priority=true,retry_at=NULL,
-		    requested_at=GREATEST(q.requested_at,EXCLUDED.requested_at),
-		    available_at=GREATEST(q.first_requested_at,EXCLUDED.available_at)`, goal)
+	studyPlanRebuilds2 := table.StudyPlanRebuilds.FromSchema("").AS("q")
+	stmt3 := studyPlanRebuilds2.INSERT(
+		studyPlanRebuilds2.GoalID,
+		studyPlanRebuilds2.FirstRequestedAt,
+		studyPlanRebuilds2.RequestedAt,
+		studyPlanRebuilds2.AvailableAt,
+		studyPlanRebuilds2.Priority,
+	).
+		VALUES(goal, db.StatementTimestamp(), db.StatementTimestamp(), db.StatementTimestamp(), pg.RawBool("TRUE")).
+		ON_CONFLICT(studyPlanRebuilds2.GoalID).
+		DO_UPDATE(
+			pg.SET(
+				studyPlanRebuilds2.Revision.SET(studyPlanRebuilds2.Revision.ADD(pg.RawInt("1"))),
+				studyPlanRebuilds2.Priority.SET(pg.RawBool("TRUE")),
+				studyPlanRebuilds2.RetryAt.SET(pg.RawTimestampz("NULL")),
+				studyPlanRebuilds2.RequestedAt.SET(pg.TimestampzExp(pg.GREATEST(
+					studyPlanRebuilds2.RequestedAt,
+					studyPlanRebuilds2.EXCLUDED.RequestedAt,
+				))),
+				studyPlanRebuilds2.AvailableAt.SET(pg.TimestampzExp(pg.GREATEST(
+					studyPlanRebuilds2.FirstRequestedAt,
+					studyPlanRebuilds2.EXCLUDED.AvailableAt,
+				))),
+			),
+		)
+	_, err := db.ExecStmt(ctx, tx, stmt3)
 
 	return err
 }
@@ -172,11 +278,23 @@ func applyStepFeedback(ctx context.Context, tx pgx.Tx, goal string, view View, i
 	if in.Action != FeedbackSkip && in.Action != FeedbackNotRelevant {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO study_plan_resource_cooldowns AS c (goal_id,kind,resource_id,expires_at)
-		VALUES ($1,$2,$3,statement_timestamp()+interval '7 days')
-		ON CONFLICT (goal_id,kind,resource_id) DO UPDATE SET expires_at=GREATEST(c.expires_at,EXCLUDED.expires_at)`,
-		goal, item.Kind, item.ID)
+	studyPlanResourceCooldowns := table.StudyPlanResourceCooldowns.FromSchema("").AS("c")
+	stmt := studyPlanResourceCooldowns.INSERT(
+		studyPlanResourceCooldowns.GoalID,
+		studyPlanResourceCooldowns.Kind,
+		studyPlanResourceCooldowns.ResourceID,
+		studyPlanResourceCooldowns.ExpiresAt,
+	).
+		VALUES(goal, item.Kind, item.ID, pg.BinaryOperator(db.StatementTimestamp(), pg.INTERVAL(7, pg.DAY), "+")).
+		ON_CONFLICT(studyPlanResourceCooldowns.GoalID, studyPlanResourceCooldowns.Kind, studyPlanResourceCooldowns.ResourceID).
+		DO_UPDATE(
+			pg.SET(
+				studyPlanResourceCooldowns.ExpiresAt.SET(
+					pg.TimestampzExp(pg.GREATEST(studyPlanResourceCooldowns.ExpiresAt, studyPlanResourceCooldowns.EXCLUDED.ExpiresAt)),
+				),
+			),
+		)
+	_, err := db.ExecStmt(ctx, tx, stmt)
 
 	return err
 }
@@ -189,10 +307,19 @@ func resizeStudyBudget(ctx context.Context, tx pgx.Tx, actor, goal string, sourc
 		return 0, nil
 	}
 	var version int64
-	err := tx.QueryRow(ctx, `
-		UPDATE learner_goals SET weekly_minutes=$4,version=version+1,updated_at=statement_timestamp()
-		WHERE id=$1 AND user_id=$2 AND version=$3 AND active RETURNING version`,
-		goal, actor, source.GoalVersion, minutes).Scan(&version)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := learnerGoals.UPDATE(learnerGoals.WeeklyMinutes, learnerGoals.Version, learnerGoals.UpdatedAt).
+		SET(db.Param(minutes), learnerGoals.Version.ADD(pg.RawInt("1")), db.StatementTimestamp()).
+		WHERE(
+			pg.AND(
+				learnerGoals.ID.EQ(pg.StringExp(db.Param(goal))),
+				learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))),
+				learnerGoals.Version.EQ(pg.IntExp(db.Param(source.GoalVersion))),
+				learnerGoals.Active,
+			),
+		).
+		RETURNING(learnerGoals.Version)
+	err := db.QueryRow(ctx, tx, stmt).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrConflict
 	}

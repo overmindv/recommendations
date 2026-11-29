@@ -6,7 +6,10 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 	"github.com/overmindv/recommendations/internal/mastery"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -85,13 +88,42 @@ func (p *Postgres) updateProgress(ctx context.Context, actor, goal string, versi
 				return assessmentErr
 			}
 		case startActivity, completeActivity:
-			if _, activityErr := tx.Exec(ctx, `
-				INSERT INTO study_plan_activity AS a (goal_id,plan_version,ordinal,started_at,completed_at)
-				VALUES ($1,$2,$3,statement_timestamp(),CASE WHEN $4::boolean THEN statement_timestamp() END)
-				ON CONFLICT (goal_id,plan_version,ordinal) DO UPDATE SET
-				    started_at=COALESCE(a.started_at,a.completed_at,EXCLUDED.started_at),
-				    completed_at=COALESCE(a.completed_at,CASE WHEN EXCLUDED.completed_at IS NOT NULL
-				        THEN GREATEST(a.started_at,EXCLUDED.completed_at) END)`, goal, version, ordinal, action == completeActivity); activityErr != nil {
+			studyPlanActivity := table.StudyPlanActivity.FromSchema("").AS("a")
+			stmt := studyPlanActivity.INSERT(
+				studyPlanActivity.GoalID,
+				studyPlanActivity.PlanVersion,
+				studyPlanActivity.Ordinal,
+				studyPlanActivity.StartedAt,
+				studyPlanActivity.CompletedAt,
+			).
+				VALUES(
+					goal,
+					version,
+					ordinal,
+					db.StatementTimestamp(),
+					pg.CASE().WHEN(pg.CAST(db.Param(action == completeActivity)).AS_BOOL()).THEN(db.StatementTimestamp()),
+				).
+				ON_CONFLICT(studyPlanActivity.GoalID, studyPlanActivity.PlanVersion, studyPlanActivity.Ordinal).
+				DO_UPDATE(
+					pg.SET(
+						studyPlanActivity.StartedAt.SET(
+							pg.TimestampzExp(
+								pg.COALESCE(studyPlanActivity.StartedAt, studyPlanActivity.CompletedAt, studyPlanActivity.EXCLUDED.StartedAt),
+							),
+						),
+						studyPlanActivity.CompletedAt.SET(
+							pg.TimestampzExp(
+								pg.COALESCE(
+									studyPlanActivity.CompletedAt,
+									pg.CASE().
+										WHEN(studyPlanActivity.EXCLUDED.CompletedAt.IS_NOT_NULL()).
+										THEN(pg.GREATEST(studyPlanActivity.StartedAt, studyPlanActivity.EXCLUDED.CompletedAt)),
+								),
+							),
+						),
+					),
+				)
+			if _, activityErr := db.ExecStmt(ctx, tx, stmt); activityErr != nil {
 				return activityErr
 			}
 		}
@@ -106,25 +138,70 @@ func (p *Postgres) updateProgress(ctx context.Context, actor, goal string, versi
 	return result, nil
 }
 
-const eligibleCheck = `
-	FROM (
-	    SELECT submission_id,event_id,correction_version,verdict,graded_at,task_version_id,topic_ids
-	    FROM learning_task_outcomes
-	    WHERE learner_id=$1 AND task_id=$2 AND evidence_kind='independent'
-	      AND graded_at <= statement_timestamp()
-	    ORDER BY graded_at,submission_id LIMIT 1
-	) AS first
-	WHERE first.task_version_id=$3 AND $4=ANY(first.topic_ids) AND first.graded_at >= $5`
-
 func recordAssessment(ctx context.Context, tx pgx.Tx, actor string, view View, item Item) error {
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO study_plan_assessments (goal_id,plan_version,ordinal,submission_id,event_id,correction_version,verdict,graded_at)
-		SELECT $6,$7,$8,first.submission_id,first.event_id,first.correction_version,first.verdict,first.graded_at
-		`+eligibleCheck+`
-		ON CONFLICT (goal_id,plan_version,ordinal) DO UPDATE SET
-		    submission_id=EXCLUDED.submission_id,event_id=EXCLUDED.event_id,
-		    correction_version=EXCLUDED.correction_version,verdict=EXCLUDED.verdict,graded_at=EXCLUDED.graded_at`,
-		actor, item.ID, item.RevisionID, item.TopicID, item.evidenceSince, view.GoalID, view.Version, item.Ordinal)
+	studyPlanAssessments := table.StudyPlanAssessments.FromSchema("")
+	learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+	first := pg.SELECT(
+		learningTaskOutcomes.SubmissionID.AS("submission_id"),
+		learningTaskOutcomes.EventID.AS("event_id"),
+		learningTaskOutcomes.CorrectionVersion.AS("correction_version"),
+		learningTaskOutcomes.Verdict.AS("verdict"),
+		learningTaskOutcomes.GradedAt.AS("graded_at"),
+		learningTaskOutcomes.TaskVersionID.AS("task_version_id"),
+		learningTaskOutcomes.TopicIds.AS("topic_ids"),
+	).
+		FROM(learningTaskOutcomes).
+		WHERE(
+			pg.AND(
+				learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(actor))),
+				learningTaskOutcomes.TaskID.EQ(pg.StringExp(db.Param(item.ID))),
+				learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+				learningTaskOutcomes.GradedAt.LT_EQ(db.StatementTimestamp()),
+			),
+		).
+		ORDER_BY(learningTaskOutcomes.GradedAt.ASC(), learningTaskOutcomes.SubmissionID.ASC()).
+		LIMIT(1).AsTable("first")
+	stmt := studyPlanAssessments.INSERT(
+		studyPlanAssessments.GoalID,
+		studyPlanAssessments.PlanVersion,
+		studyPlanAssessments.Ordinal,
+		studyPlanAssessments.SubmissionID,
+		studyPlanAssessments.EventID,
+		studyPlanAssessments.CorrectionVersion,
+		studyPlanAssessments.Verdict,
+		studyPlanAssessments.GradedAt,
+	).
+		QUERY(
+			pg.SELECT(
+				db.Param(view.GoalID),
+				db.Param(view.Version),
+				db.Param(item.Ordinal),
+				pg.StringColumn("submission_id").From(first),
+				pg.StringColumn("event_id").From(first),
+				pg.IntegerColumn("correction_version").From(first),
+				pg.StringColumn("verdict").From(first),
+				pg.TimestampzColumn("graded_at").From(first),
+			).
+				FROM(first).
+				WHERE(
+					pg.AND(
+						pg.StringColumn("task_version_id").From(first).EQ(pg.StringExp(db.Param(item.RevisionID))),
+						pg.StringExp(db.Param(item.TopicID)).EQ(pg.ANY(pg.StringArrayColumn("topic_ids").From(first))),
+						pg.TimestampzColumn("graded_at").From(first).GT_EQ(pg.TimestampzExp(db.Param(item.evidenceSince))),
+					),
+				),
+		).
+		ON_CONFLICT(studyPlanAssessments.GoalID, studyPlanAssessments.PlanVersion, studyPlanAssessments.Ordinal).
+		DO_UPDATE(
+			pg.SET(
+				studyPlanAssessments.SubmissionID.SET(studyPlanAssessments.EXCLUDED.SubmissionID),
+				studyPlanAssessments.EventID.SET(studyPlanAssessments.EXCLUDED.EventID),
+				studyPlanAssessments.CorrectionVersion.SET(studyPlanAssessments.EXCLUDED.CorrectionVersion),
+				studyPlanAssessments.Verdict.SET(studyPlanAssessments.EXCLUDED.Verdict),
+				studyPlanAssessments.GradedAt.SET(studyPlanAssessments.EXCLUDED.GradedAt),
+			),
+		)
+	tag, err := db.ExecStmt(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 )
 
@@ -29,10 +32,6 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-const selectState = `SELECT revision, active_generation, applied_through, replay_watermark,
-	pending_generation, pending_watermark, pending_cursor, pending_rows, rebuild, rejected_watermark
-	FROM catalog_projection_state WHERE singleton`
-
 func scanState(row pgx.Row) (State, error) {
 	var st State
 	err := row.Scan(&st.Revision, &st.ActiveGeneration, &st.Through, &st.ReplayWatermark, &st.PendingGeneration,
@@ -41,24 +40,70 @@ func scanState(row pgx.Row) (State, error) {
 	return st, err
 }
 
+func stateStatement() pg.SelectStatement {
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("")
+
+	return pg.SELECT(
+		catalogProjectionState.Revision,
+		catalogProjectionState.ActiveGeneration,
+		catalogProjectionState.AppliedThrough,
+		catalogProjectionState.ReplayWatermark,
+		catalogProjectionState.PendingGeneration,
+		catalogProjectionState.PendingWatermark,
+		catalogProjectionState.PendingCursor,
+		catalogProjectionState.PendingRows,
+		catalogProjectionState.Rebuild,
+		catalogProjectionState.RejectedWatermark,
+	).
+		FROM(catalogProjectionState).
+		WHERE(catalogProjectionState.Singleton)
+}
+
 func (s *Store) State(ctx context.Context) (State, error) {
-	return scanState(s.pool.QueryRow(ctx, selectState))
+	return scanState(db.QueryRow(ctx, s.pool, stateStatement()))
 }
 
 func saveState(ctx context.Context, tx pgx.Tx, previous, st State) error {
 	for _, generation := range []int64{previous.ActiveGeneration, previous.PendingGeneration} {
 		if generation != 0 && generation != st.ActiveGeneration && generation != st.PendingGeneration {
-			if _, err := tx.Exec(ctx, "INSERT INTO catalog_projection_retired(generation) VALUES ($1)", generation); err != nil {
+			catalogProjectionRetired := table.CatalogProjectionRetired.FromSchema("")
+			stmt := catalogProjectionRetired.INSERT(catalogProjectionRetired.Generation).VALUES(generation)
+			if _, err := db.ExecStmt(ctx, tx, stmt); err != nil {
 				return err
 			}
 		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE catalog_projection_state SET revision=revision+1,
-		active_generation=$1, applied_through=$2, replay_watermark=$3, pending_generation=$4,
-		pending_watermark=$5, pending_cursor=$6, pending_rows=$7, rebuild=$8, rejected_watermark=$9,
-		last_synced_at=CASE WHEN active_generation=$1 THEN last_synced_at END
-		WHERE singleton`, st.ActiveGeneration, st.Through, st.ReplayWatermark, st.PendingGeneration,
-		st.PendingWatermark, st.PendingCursor, st.PendingRows, st.Rebuild, st.RejectedWatermark)
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("")
+	stmt2 := catalogProjectionState.UPDATE(
+		catalogProjectionState.Revision,
+		catalogProjectionState.ActiveGeneration,
+		catalogProjectionState.AppliedThrough,
+		catalogProjectionState.ReplayWatermark,
+		catalogProjectionState.PendingGeneration,
+		catalogProjectionState.PendingWatermark,
+		catalogProjectionState.PendingCursor,
+		catalogProjectionState.PendingRows,
+		catalogProjectionState.Rebuild,
+		catalogProjectionState.RejectedWatermark,
+		catalogProjectionState.LastSyncedAt,
+	).
+		SET(
+			catalogProjectionState.Revision.ADD(pg.RawInt("1")),
+			db.Param(st.ActiveGeneration),
+			db.Param(st.Through),
+			db.Param(st.ReplayWatermark),
+			db.Param(st.PendingGeneration),
+			db.Param(st.PendingWatermark),
+			db.Param(st.PendingCursor),
+			db.Param(st.PendingRows),
+			db.Param(st.Rebuild),
+			db.Param(st.RejectedWatermark),
+			pg.CASE().
+				WHEN(catalogProjectionState.ActiveGeneration.EQ(pg.IntExp(db.Param(st.ActiveGeneration)))).
+				THEN(catalogProjectionState.LastSyncedAt),
+		).
+		WHERE(catalogProjectionState.Singleton)
+	_, err := db.ExecStmt(ctx, tx, stmt2)
 
 	return err
 }
@@ -74,7 +119,7 @@ func (s *Store) apply(ctx context.Context, expected State, phase string, apply a
 	var progress bool
 	var rejectedPage *rejected
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		st, err := scanState(tx.QueryRow(ctx, selectState+" FOR UPDATE"))
+		st, err := scanState(db.QueryRow(ctx, tx, stateStatement().FOR(pg.UPDATE())))
 		if err != nil {
 			return err
 		}
@@ -90,8 +135,20 @@ func (s *Store) apply(ctx context.Context, expected State, phase string, apply a
 			return pageErr
 		})
 		if errors.As(err, &rejectedPage) {
-			_, err = tx.Exec(ctx, `INSERT INTO catalog_projection_quarantine(phase,revision,event_id,reason)
-				VALUES ($1,$2,NULLIF($3,'')::uuid,$4)`, phase, rejectedPage.revision, rejectedPage.eventID, rejectedPage.reason)
+			catalogProjectionQuarantine := table.CatalogProjectionQuarantine.FromSchema("")
+			stmt2 := catalogProjectionQuarantine.INSERT(
+				catalogProjectionQuarantine.Phase,
+				catalogProjectionQuarantine.Revision,
+				catalogProjectionQuarantine.EventID,
+				catalogProjectionQuarantine.Reason,
+			).
+				VALUES(
+					phase,
+					rejectedPage.revision,
+					pg.CAST(pg.NULLIF(db.Param(rejectedPage.eventID), pg.RawString("''"))).AS_UUID(),
+					rejectedPage.reason,
+				)
+			_, err = db.ExecStmt(ctx, tx, stmt2)
 			if err != nil {
 				return err
 			}
@@ -123,33 +180,37 @@ func (s *Store) apply(ctx context.Context, expected State, phase string, apply a
 	return progress, nil
 }
 
-const upsertTopic = `INSERT INTO catalog_projected_topics(generation,topic_id,revision,tombstone,metadata)
-	VALUES ($1,$2,$3,$4,$5)
-	ON CONFLICT (generation,topic_id) DO UPDATE
-	SET revision=excluded.revision,tombstone=excluded.tombstone,metadata=excluded.metadata
-	WHERE $6 AND catalog_projected_topics.revision < excluded.revision`
-
-const upsertPrerequisite = `INSERT INTO catalog_projected_prerequisites(generation,topic_id,prerequisite_id,revision,tombstone)
-	VALUES ($1,$2,$3,$4,$5)
-	ON CONFLICT (generation,topic_id,prerequisite_id) DO UPDATE
-	SET revision=excluded.revision,tombstone=excluded.tombstone
-	WHERE $6 AND catalog_projected_prerequisites.revision < excluded.revision`
-
-func recordQuery(generation int64, row Row, replay bool) (string, []any, error) {
+func recordStatement(generation int64, row Row, replay bool) (pg.Statement, error) {
 	r := row.Record
 	if r.Kind == kindPrerequisite {
-		return upsertPrerequisite, []any{generation, r.TopicID, r.PrerequisiteID, row.Revision, r.Tombstone, replay}, nil
+		edges := table.CatalogProjectedPrerequisites.FromSchema("")
+		stmt := edges.INSERT(edges.Generation, edges.TopicID, edges.PrerequisiteID, edges.Revision, edges.Tombstone).
+			VALUES(generation, r.TopicID, r.PrerequisiteID, row.Revision, r.Tombstone).
+			ON_CONFLICT(edges.Generation, edges.TopicID, edges.PrerequisiteID).
+			DO_UPDATE(pg.SET(edges.Revision.SET(edges.EXCLUDED.Revision), edges.Tombstone.SET(edges.EXCLUDED.Tombstone)).
+				WHERE(pg.Bool(replay).AND(edges.Revision.LT(edges.EXCLUDED.Revision))))
+
+		return stmt, nil
 	}
 	var metadata []byte
 	if r.Topic != nil {
 		var err error
 		metadata, err = json.Marshal(r.Topic)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
+	topics := table.CatalogProjectedTopics.FromSchema("")
+	stmt := topics.INSERT(topics.Generation, topics.TopicID, topics.Revision, topics.Tombstone, topics.Metadata).
+		VALUES(generation, r.TopicID, row.Revision, r.Tombstone, metadata).
+		ON_CONFLICT(topics.Generation, topics.TopicID).
+		DO_UPDATE(pg.SET(
+			topics.Revision.SET(topics.EXCLUDED.Revision),
+			topics.Tombstone.SET(topics.EXCLUDED.Tombstone),
+			topics.Metadata.SET(topics.EXCLUDED.Metadata),
+		).WHERE(pg.Bool(replay).AND(topics.Revision.LT(topics.EXCLUDED.Revision))))
 
-	return upsertTopic, []any{generation, r.TopicID, row.Revision, r.Tombstone, metadata, replay}, nil
+	return stmt, nil
 }
 
 func (s *Store) Topic(ctx context.Context, id string) (Topic, error) {
@@ -158,9 +219,21 @@ func (s *Store) Topic(ctx context.Context, id string) (Topic, error) {
 	}
 	var generation int64
 	var topic *Topic
-	err := s.pool.QueryRow(ctx, `SELECT s.active_generation,t.metadata FROM catalog_projection_state s
-		LEFT JOIN catalog_projected_topics t ON t.generation=s.active_generation AND t.topic_id=$1 AND NOT t.tombstone
-		WHERE s.singleton`, id).Scan(&generation, &topic)
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("").AS("s")
+	catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("").AS("t")
+	stmt := pg.SELECT(catalogProjectionState.ActiveGeneration, catalogProjectedTopics.Metadata).
+		FROM(
+			catalogProjectionState.LEFT_JOIN(
+				catalogProjectedTopics,
+				pg.AND(
+					catalogProjectedTopics.Generation.EQ(catalogProjectionState.ActiveGeneration),
+					catalogProjectedTopics.TopicID.EQ(pg.StringExp(db.Param(id))),
+					pg.NOT(catalogProjectedTopics.Tombstone),
+				),
+			),
+		).
+		WHERE(catalogProjectionState.Singleton)
+	err := db.QueryRow(ctx, s.pool, stmt).Scan(&generation, &topic)
 	if err != nil {
 		return Topic{}, err
 	}
@@ -183,16 +256,53 @@ func (s *Store) Prerequisites(ctx context.Context, id, after string, limit int) 
 	if after == "" {
 		after = zeroUUID
 	}
-	rows, err := s.pool.Query(ctx, `SELECT s.active_generation,t.topic_id IS NOT NULL,e.prerequisite_id::text
-		FROM catalog_projection_state s
-		LEFT JOIN catalog_projected_topics t ON t.generation=s.active_generation AND t.topic_id=$1 AND NOT t.tombstone
-		LEFT JOIN LATERAL (
-			SELECT e.prerequisite_id FROM catalog_projected_prerequisites e
-			JOIN catalog_projected_topics p ON p.generation=e.generation AND p.topic_id=e.prerequisite_id
-			WHERE e.generation=t.generation AND e.topic_id=t.topic_id AND e.prerequisite_id>$2
-			  AND NOT (e.tombstone OR p.tombstone)
-			ORDER BY e.prerequisite_id LIMIT $3
-		) e ON true WHERE s.singleton ORDER BY e.prerequisite_id`, id, after, limit)
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("").AS("s")
+	catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("").AS("t")
+	catalogProjectedPrerequisites := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+	catalogProjectedTopics2 := table.CatalogProjectedTopics.FromSchema("").AS("p")
+	e := pg.LATERAL(
+		pg.SELECT(catalogProjectedPrerequisites.PrerequisiteID.AS("prerequisite_id")).
+			FROM(
+				catalogProjectedPrerequisites.INNER_JOIN(
+					catalogProjectedTopics2,
+					pg.AND(
+						catalogProjectedTopics2.Generation.EQ(catalogProjectedPrerequisites.Generation),
+						catalogProjectedTopics2.TopicID.EQ(catalogProjectedPrerequisites.PrerequisiteID),
+					),
+				),
+			).
+			WHERE(
+				pg.AND(
+					catalogProjectedPrerequisites.Generation.EQ(catalogProjectedTopics.Generation),
+					catalogProjectedPrerequisites.TopicID.EQ(catalogProjectedTopics.TopicID),
+					catalogProjectedPrerequisites.PrerequisiteID.GT(pg.StringExp(db.Param(after))),
+					pg.NOT(catalogProjectedPrerequisites.Tombstone.OR(catalogProjectedTopics2.Tombstone)),
+				),
+			).
+			ORDER_BY(catalogProjectedPrerequisites.PrerequisiteID.ASC()).
+			FETCH_FIRST(pg.IntExp(db.Param(limit))).
+			ROWS_ONLY(),
+	).
+		AS("e")
+	stmt := pg.SELECT(
+		catalogProjectionState.ActiveGeneration,
+		catalogProjectedTopics.TopicID.IS_NOT_NULL(),
+		pg.CAST(pg.StringColumn("prerequisite_id").From(e)).AS_TEXT(),
+	).
+		FROM(
+			catalogProjectionState.LEFT_JOIN(
+				catalogProjectedTopics,
+				pg.AND(
+					catalogProjectedTopics.Generation.EQ(catalogProjectionState.ActiveGeneration),
+					catalogProjectedTopics.TopicID.EQ(pg.StringExp(db.Param(id))),
+					pg.NOT(catalogProjectedTopics.Tombstone),
+				),
+			).
+				LEFT_JOIN(e, pg.RawBool("TRUE")),
+		).
+		WHERE(catalogProjectionState.Singleton).
+		ORDER_BY(pg.StringColumn("prerequisite_id").From(e).ASC())
+	rows, err := db.QueryRows(ctx, s.pool, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -222,24 +332,34 @@ func (s *Store) Prerequisites(ctx context.Context, id, after string, limit int) 
 func (s *Store) Prune(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var generation int64
-		err := tx.QueryRow(ctx, `SELECT generation FROM catalog_projection_retired
-			ORDER BY generation LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&generation)
+		catalogProjectionRetired := table.CatalogProjectionRetired.FromSchema("")
+		stmt := pg.SELECT(catalogProjectionRetired.Generation).
+			FROM(catalogProjectionRetired).
+			ORDER_BY(catalogProjectionRetired.Generation.ASC()).
+			LIMIT(1).
+			FOR(pg.UPDATE().SKIP_LOCKED())
+		err := db.QueryRow(ctx, tx, stmt).Scan(&generation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		edges := table.CatalogProjectedPrerequisites.FromSchema("")
+		topics := table.CatalogProjectedTopics.FromSchema("")
+		// ctid — системный столбец PostgreSQL, в generated-схему не входит.
+		ctid := pg.Raw("ctid")
+		expiredEdges := pg.SELECT(ctid).FROM(edges).WHERE(edges.Generation.EQ(pg.Int(generation))).
+			ORDER_BY(edges.TopicID.ASC(), edges.PrerequisiteID.ASC()).LIMIT(500)
+		expiredTopics := pg.SELECT(ctid).FROM(topics).WHERE(topics.Generation.EQ(pg.Int(generation))).
+			ORDER_BY(topics.TopicID.ASC()).LIMIT(500)
+
 		var remaining bool
-		for _, query := range []string{
-			`DELETE FROM catalog_projected_prerequisites WHERE ctid IN (
-				SELECT ctid FROM catalog_projected_prerequisites WHERE generation=$1
-				ORDER BY topic_id,prerequisite_id LIMIT 500)`,
-			`DELETE FROM catalog_projected_topics WHERE ctid IN (
-				SELECT ctid FROM catalog_projected_topics WHERE generation=$1
-				ORDER BY topic_id LIMIT 500)`,
+		for _, cleanup := range []pg.Statement{
+			edges.DELETE().WHERE(ctid.IN(expiredEdges)),
+			topics.DELETE().WHERE(ctid.IN(expiredTopics)),
 		} {
-			tag, pruneErr := tx.Exec(ctx, query, generation)
+			tag, pruneErr := db.ExecStmt(ctx, tx, cleanup)
 			if pruneErr != nil {
 				return pruneErr
 			}
@@ -248,7 +368,9 @@ func (s *Store) Prune(ctx context.Context) error {
 		if remaining {
 			return nil
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM catalog_projection_retired WHERE generation=$1", generation)
+		catalogProjectionRetired2 := table.CatalogProjectionRetired.FromSchema("")
+		stmt2 := catalogProjectionRetired2.DELETE().WHERE(catalogProjectionRetired2.Generation.EQ(pg.IntExp(db.Param(generation))))
+		_, err = db.ExecStmt(ctx, tx, stmt2)
 
 		return err
 	})

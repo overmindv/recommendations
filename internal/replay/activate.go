@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	completionqueue "github.com/overmindv/recommendations/internal/completion/queue"
 	"github.com/overmindv/recommendations/internal/mastery"
 )
@@ -50,7 +53,12 @@ func (s *Store) Activate(ctx context.Context, id string, options ActivationOptio
 		if err := lockRun(ctx, tx, id); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT digest FROM evidence_replay_entries WHERE version_id=$1 ORDER BY position`, id)
+		evidenceReplayEntries := table.EvidenceReplayEntries.FromSchema("")
+		stmt := pg.SELECT(evidenceReplayEntries.Digest).
+			FROM(evidenceReplayEntries).
+			WHERE(evidenceReplayEntries.VersionID.EQ(pg.StringExp(db.Param(id)))).
+			ORDER_BY(evidenceReplayEntries.Position.ASC())
+		rows, err := db.QueryRows(ctx, tx, stmt)
 		if err != nil {
 			return err
 		}
@@ -76,15 +84,43 @@ func (s *Store) Activate(ctx context.Context, id string, options ActivationOptio
 		}
 		// Ограничиваем атомарную замену и пересчёт заранее; переполнение не даёт partial switch.
 		var oldCount int64
-		if err = tx.QueryRow(ctx, `SELECT count(*) FROM learning_task_outcomes`).Scan(&oldCount); err != nil {
+		learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+		stmt2 := pg.SELECT(pg.COUNT(pg.STAR)).FROM(learningTaskOutcomes)
+		if err = db.QueryRow(ctx, tx, stmt2).Scan(&oldCount); err != nil {
 			return err
 		}
 		if oldCount > MaxEvents {
 			return ErrSnapshot
 		}
-		rows, err = tx.Query(ctx, `SELECT g.id::text FROM learner_goals g WHERE g.active AND (
- EXISTS(SELECT 1 FROM learning_task_outcomes o WHERE o.learner_id=g.user_id)
- OR EXISTS(SELECT 1 FROM evidence_replay_outcomes o WHERE o.version_id=$1 AND o.learner_id=g.user_id)) ORDER BY g.user_id,g.id LIMIT 1025 FOR UPDATE`, id)
+		learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+		learningTaskOutcomes2 := table.LearningTaskOutcomes.FromSchema("").AS("o")
+		evidenceReplayOutcomes := table.EvidenceReplayOutcomes.FromSchema("").AS("o")
+		stmt3 := pg.SELECT(pg.CAST(learnerGoals.ID).AS_TEXT()).
+			FROM(learnerGoals).
+			WHERE(
+				pg.AND(
+					learnerGoals.Active,
+					pg.OR(
+						pg.EXISTS(
+							pg.SELECT(pg.RawInt("1")).FROM(learningTaskOutcomes2).WHERE(learningTaskOutcomes2.LearnerID.EQ(learnerGoals.UserID)),
+						),
+						pg.EXISTS(
+							pg.SELECT(pg.RawInt("1")).
+								FROM(evidenceReplayOutcomes).
+								WHERE(
+									pg.AND(
+										evidenceReplayOutcomes.VersionID.EQ(pg.StringExp(db.Param(id))),
+										evidenceReplayOutcomes.LearnerID.EQ(learnerGoals.UserID),
+									),
+								),
+						),
+					),
+				),
+			).
+			ORDER_BY(learnerGoals.UserID.ASC(), learnerGoals.ID.ASC()).
+			LIMIT(1025).
+			FOR(pg.UPDATE())
+		rows, err = db.QueryRows(ctx, tx, stmt3)
 		if err != nil {
 			return err
 		}
@@ -96,20 +132,83 @@ func (s *Store) Activate(ctx context.Context, id string, options ActivationOptio
 			return ErrSnapshot
 		}
 		var hasBaselines bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mastery_baselines WHERE goal_id=ANY($1::uuid[]))`, goals).Scan(&hasBaselines); err != nil {
+		masteryBaselines := table.MasteryBaselines.FromSchema("")
+		stmt4 := pg.SELECT(
+			pg.EXISTS(
+				pg.SELECT(pg.RawInt("1")).
+					FROM(masteryBaselines).
+					WHERE(masteryBaselines.GoalID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(goals)).AS("uuid[]"))))),
+			),
+		)
+		if err = db.QueryRow(ctx, tx, stmt4).Scan(&hasBaselines); err != nil {
 			return err
 		}
 		if hasBaselines && baselines == nil {
 			return ErrSnapshot
 		}
-		if _, err = tx.Exec(ctx, `DELETE FROM learning_task_outcomes`); err != nil {
+		learningTaskOutcomes3 := table.LearningTaskOutcomes.FromSchema("")
+		stmt5 := learningTaskOutcomes3.DELETE().WHERE(pg.Bool(true))
+		if _, err = db.ExecStmt(ctx, tx, stmt5); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO learning_task_outcomes(submission_id,learner_id,task_id,task_version_id,topic_ids,verdict,evidence_kind,graded_at,event_id,correction_version,topic_weights)
- SELECT submission_id,learner_id,task_id,task_version_id,topic_ids,verdict,evidence_kind,graded_at,event_id,correction_version,topic_weights FROM evidence_replay_outcomes WHERE version_id=$1`, id); err != nil {
+		learningTaskOutcomes4 := table.LearningTaskOutcomes.FromSchema("")
+		evidenceReplayOutcomes2 := table.EvidenceReplayOutcomes.FromSchema("")
+		stmt6 := learningTaskOutcomes4.INSERT(
+			learningTaskOutcomes4.SubmissionID,
+			learningTaskOutcomes4.LearnerID,
+			learningTaskOutcomes4.TaskID,
+			learningTaskOutcomes4.TaskVersionID,
+			learningTaskOutcomes4.TopicIds,
+			learningTaskOutcomes4.Verdict,
+			learningTaskOutcomes4.EvidenceKind,
+			learningTaskOutcomes4.GradedAt,
+			learningTaskOutcomes4.EventID,
+			learningTaskOutcomes4.CorrectionVersion,
+			learningTaskOutcomes4.TopicWeights,
+		).
+			QUERY(
+				pg.SELECT(
+					evidenceReplayOutcomes2.SubmissionID,
+					evidenceReplayOutcomes2.LearnerID,
+					evidenceReplayOutcomes2.TaskID,
+					evidenceReplayOutcomes2.TaskVersionID,
+					evidenceReplayOutcomes2.TopicIds,
+					evidenceReplayOutcomes2.Verdict,
+					evidenceReplayOutcomes2.EvidenceKind,
+					evidenceReplayOutcomes2.GradedAt,
+					evidenceReplayOutcomes2.EventID,
+					evidenceReplayOutcomes2.CorrectionVersion,
+					evidenceReplayOutcomes2.TopicWeights,
+				).
+					FROM(evidenceReplayOutcomes2).
+					WHERE(evidenceReplayOutcomes2.VersionID.EQ(pg.StringExp(db.Param(id)))),
+			)
+		if _, err = db.ExecStmt(ctx, tx, stmt6); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO learning_outcome_history(event_id,submission_id,learner_id,correction_version,proof) SELECT event_id,submission_id,learner_id,correction_version,proof FROM evidence_replay_history WHERE version_id=$1 ON CONFLICT DO NOTHING`, id); err != nil {
+		learningOutcomeHistory := table.LearningOutcomeHistory.FromSchema("")
+		evidenceReplayHistory := table.EvidenceReplayHistory.FromSchema("")
+		stmt7 := learningOutcomeHistory.INSERT(
+			learningOutcomeHistory.EventID,
+			learningOutcomeHistory.SubmissionID,
+			learningOutcomeHistory.LearnerID,
+			learningOutcomeHistory.CorrectionVersion,
+			learningOutcomeHistory.Proof,
+		).
+			QUERY(
+				pg.SELECT(
+					evidenceReplayHistory.EventID,
+					evidenceReplayHistory.SubmissionID,
+					evidenceReplayHistory.LearnerID,
+					evidenceReplayHistory.CorrectionVersion,
+					evidenceReplayHistory.Proof,
+				).
+					FROM(evidenceReplayHistory).
+					WHERE(evidenceReplayHistory.VersionID.EQ(pg.StringExp(db.Param(id)))),
+			).
+			ON_CONFLICT().
+			DO_NOTHING()
+		if _, err = db.ExecStmt(ctx, tx, stmt7); err != nil {
 			return err
 		}
 		if baselines != nil && len(goals) > 0 {
@@ -117,23 +216,63 @@ func (s *Store) Activate(ctx context.Context, id string, options ActivationOptio
 				return err
 			}
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO study_plan_rebuilds AS q(goal_id,first_requested_at,requested_at,available_at)
- SELECT h.goal_id,statement_timestamp(),statement_timestamp(),statement_timestamp() FROM study_plan_heads h
- LEFT JOIN study_plan_feedback_state f ON f.goal_id=h.goal_id
- WHERE h.goal_id=ANY($1::uuid[]) AND f.paused_at IS NULL ORDER BY h.goal_id
- ON CONFLICT(goal_id) DO UPDATE SET revision=q.revision+1,requested_at=EXCLUDED.requested_at,available_at=EXCLUDED.available_at`, goals); err != nil {
+		studyPlanRebuilds := table.StudyPlanRebuilds.FromSchema("").AS("q")
+		studyPlanHeads := table.StudyPlanHeads.FromSchema("").AS("h")
+		studyPlanFeedbackState := table.StudyPlanFeedbackState.FromSchema("").AS("f")
+		stmt8 := studyPlanRebuilds.INSERT(
+			studyPlanRebuilds.GoalID,
+			studyPlanRebuilds.FirstRequestedAt,
+			studyPlanRebuilds.RequestedAt,
+			studyPlanRebuilds.AvailableAt,
+		).
+			QUERY(
+				pg.SELECT(studyPlanHeads.GoalID, db.StatementTimestamp(), db.StatementTimestamp(), db.StatementTimestamp()).
+					FROM(studyPlanHeads.LEFT_JOIN(studyPlanFeedbackState, studyPlanFeedbackState.GoalID.EQ(studyPlanHeads.GoalID))).
+					WHERE(
+						pg.AND(
+							studyPlanHeads.GoalID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(goals)).AS("uuid[]")))),
+							studyPlanFeedbackState.PausedAt.IS_NULL(),
+						),
+					).
+					ORDER_BY(studyPlanHeads.GoalID.ASC()),
+			).
+			ON_CONFLICT(studyPlanRebuilds.GoalID).
+			DO_UPDATE(
+				pg.SET(
+					studyPlanRebuilds.Revision.SET(studyPlanRebuilds.Revision.ADD(pg.RawInt("1"))),
+					studyPlanRebuilds.RequestedAt.SET(studyPlanRebuilds.EXCLUDED.RequestedAt),
+					studyPlanRebuilds.AvailableAt.SET(studyPlanRebuilds.EXCLUDED.AvailableAt),
+				),
+			)
+		if _, err = db.ExecStmt(ctx, tx, stmt8); err != nil {
 			return err
 		}
 		if err = completionqueue.RequestReplay(ctx, tx, goals, options.CompletionChecks); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE evidence_replay_versions SET state='superseded' WHERE state='active'`); err != nil {
+		evidenceReplayVersions := table.EvidenceReplayVersions.FromSchema("")
+		stmt9 := evidenceReplayVersions.UPDATE(evidenceReplayVersions.State).
+			SET(pg.RawString("'superseded'")).
+			WHERE(evidenceReplayVersions.State.EQ(pg.RawString("'active'")))
+		if _, err = db.ExecStmt(ctx, tx, stmt9); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE evidence_replay_versions SET state='active' WHERE id=$1`, id); err != nil {
+		evidenceReplayVersions2 := table.EvidenceReplayVersions.FromSchema("")
+		stmt10 := evidenceReplayVersions2.UPDATE(evidenceReplayVersions2.State).
+			SET(pg.RawString("'active'")).
+			WHERE(evidenceReplayVersions2.ID.EQ(pg.StringExp(db.Param(id))))
+		if _, err = db.ExecStmt(ctx, tx, stmt10); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE evidence_replay_clock SET active_version=$1,building_version=NULL,paused_until=NULL WHERE singleton`, id)
+		evidenceReplayClock := table.EvidenceReplayClock.FromSchema("")
+		stmt11 := evidenceReplayClock.UPDATE(
+			evidenceReplayClock.ActiveVersion,
+			evidenceReplayClock.BuildingVersion,
+			evidenceReplayClock.PausedUntil,
+		).
+			SET(db.Param(id), pg.NULL, pg.NULL).
+			WHERE(evidenceReplayClock.Singleton)
+		_, err = db.ExecStmt(ctx, tx, stmt11)
 
 		return err
 	})

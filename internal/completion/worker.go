@@ -6,8 +6,11 @@ import (
 	"log/slog"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/learnergoals"
 )
 
@@ -46,10 +49,18 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 	var learner, token string
 	var now time.Time
 	err := pgx.BeginFunc(work, w.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(work, `
-			SELECT learner_id::text,token::text,statement_timestamp() FROM goal_completion_checks
-			WHERE ready_at<=statement_timestamp()
-			ORDER BY ready_at,learner_id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&learner, &token, &now)
+		goalCompletionChecks := table.GoalCompletionChecks.FromSchema("")
+		stmt := pg.SELECT(
+			pg.CAST(goalCompletionChecks.LearnerID).AS_TEXT(),
+			pg.CAST(goalCompletionChecks.Token).AS_TEXT(),
+			db.StatementTimestamp(),
+		).
+			FROM(goalCompletionChecks).
+			WHERE(goalCompletionChecks.ReadyAt.LT_EQ(db.StatementTimestamp())).
+			ORDER_BY(goalCompletionChecks.ReadyAt.ASC(), goalCompletionChecks.LearnerID.ASC()).
+			LIMIT(1).
+			FOR(pg.UPDATE().SKIP_LOCKED())
+		err := db.QueryRow(work, tx, stmt).Scan(&learner, &token, &now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -62,25 +73,47 @@ func (w *Worker) Step(ctx context.Context) (bool, error) {
 			return err
 		}
 		if !locked {
-			_, rescheduleErr := tx.Exec(work, `
-				UPDATE goal_completion_checks SET ready_at=statement_timestamp()+interval '250 milliseconds'
-				WHERE learner_id=$1 AND token=$2`, learner, token)
+			goalCompletionChecks2 := table.GoalCompletionChecks.FromSchema("")
+			stmt2 := goalCompletionChecks2.UPDATE(goalCompletionChecks2.ReadyAt).
+				SET(pg.BinaryOperator(db.StatementTimestamp(), pg.INTERVAL(250, pg.MILLISECOND), "+")).
+				WHERE(
+					pg.AND(
+						goalCompletionChecks2.LearnerID.EQ(pg.StringExp(db.Param(learner))),
+						goalCompletionChecks2.Token.EQ(pg.StringExp(db.Param(token))),
+					),
+				)
+			_, rescheduleErr := db.ExecStmt(work, tx, stmt2)
 
 			return rescheduleErr
 		}
 		if reconcileErr := reconcile(work, tx, learner, now); reconcileErr != nil {
 			return reconcileErr
 		}
-		_, err = tx.Exec(work, "DELETE FROM goal_completion_checks WHERE learner_id=$1 AND token=$2", learner, token)
+		goalCompletionChecks3 := table.GoalCompletionChecks.FromSchema("")
+		stmt3 := goalCompletionChecks3.DELETE().
+			WHERE(
+				pg.AND(
+					goalCompletionChecks3.LearnerID.EQ(pg.StringExp(db.Param(learner))),
+					goalCompletionChecks3.Token.EQ(pg.StringExp(db.Param(token))),
+				),
+			)
+		_, err = db.ExecStmt(work, tx, stmt3)
 
 		return err
 	})
 	if err != nil && learner != "" {
 		retry, done := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer done()
-		_, retryErr := w.pool.Exec(retry, `
-			UPDATE goal_completion_checks SET ready_at=statement_timestamp()+interval '5 seconds'
-			WHERE learner_id=$1 AND token=$2`, learner, token)
+		goalCompletionChecks4 := table.GoalCompletionChecks.FromSchema("")
+		stmt4 := goalCompletionChecks4.UPDATE(goalCompletionChecks4.ReadyAt).
+			SET(pg.BinaryOperator(db.StatementTimestamp(), pg.INTERVAL(5, pg.SECOND), "+")).
+			WHERE(
+				pg.AND(
+					goalCompletionChecks4.LearnerID.EQ(pg.StringExp(db.Param(learner))),
+					goalCompletionChecks4.Token.EQ(pg.StringExp(db.Param(token))),
+				),
+			)
+		_, retryErr := db.ExecStmt(retry, w.pool, stmt4)
 		err = errors.Join(err, retryErr)
 	}
 

@@ -8,8 +8,11 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/mastery"
 	"github.com/overmindv/recommendations/pkg/api/goalcompletion"
 )
@@ -86,14 +89,49 @@ func reconcile(ctx context.Context, tx pgx.Tx, learner string, now time.Time) er
 }
 
 func loadStates(ctx context.Context, tx pgx.Tx, learner string) (map[string]savedState, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT goal_id::text,completion_version,verified,goal_version,plan_version,topics
-		FROM goal_completion_state WHERE learner_id=$1 AND verified
-		UNION ALL
-		SELECT s.goal_id::text,s.completion_version,s.verified,s.goal_version,s.plan_version,s.topics
-		FROM learner_goals AS g JOIN goal_completion_state AS s ON s.goal_id=g.id
-		WHERE g.user_id=$1 AND g.active AND s.learner_id=$1 AND NOT s.verified
-		LIMIT 65`, learner)
+	goalCompletionState := table.GoalCompletionState.FromSchema("")
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	goalCompletionState2 := table.GoalCompletionState.FromSchema("").AS("s")
+	combined := pg.UNION_ALL(
+		pg.SELECT(
+			pg.CAST(goalCompletionState.GoalID).AS_TEXT().AS("goal_id"),
+			goalCompletionState.CompletionVersion.AS("completion_version"),
+			goalCompletionState.Verified.AS("verified"),
+			goalCompletionState.GoalVersion.AS("goal_version"),
+			goalCompletionState.PlanVersion.AS("plan_version"),
+			goalCompletionState.Topics.AS("topics"),
+		).
+			FROM(goalCompletionState).
+			WHERE(goalCompletionState.LearnerID.EQ(pg.StringExp(db.Param(learner))).AND(goalCompletionState.Verified)),
+		pg.SELECT(
+			pg.CAST(goalCompletionState2.GoalID).AS_TEXT().AS("goal_id"),
+			goalCompletionState2.CompletionVersion.AS("completion_version"),
+			goalCompletionState2.Verified.AS("verified"),
+			goalCompletionState2.GoalVersion.AS("goal_version"),
+			goalCompletionState2.PlanVersion.AS("plan_version"),
+			goalCompletionState2.Topics.AS("topics"),
+		).
+			FROM(learnerGoals.INNER_JOIN(goalCompletionState2, goalCompletionState2.GoalID.EQ(learnerGoals.ID))).
+			WHERE(
+				pg.AND(
+					learnerGoals.UserID.EQ(pg.StringExp(db.Param(learner))),
+					learnerGoals.Active,
+					goalCompletionState2.LearnerID.EQ(pg.StringExp(db.Param(learner))),
+					pg.NOT(goalCompletionState2.Verified),
+				),
+			),
+	).AsTable("combined")
+	stmt := pg.SELECT(
+		pg.StringColumn("goal_id").From(combined).AS("goal_id"),
+		pg.IntegerColumn("completion_version").From(combined).AS("completion_version"),
+		pg.BoolColumn("verified").From(combined).AS("verified"),
+		pg.IntegerColumn("goal_version").From(combined).AS("goal_version"),
+		pg.IntegerColumn("plan_version").From(combined).AS("plan_version"),
+		pg.StringArrayColumn("topics").From(combined).AS("topics"),
+	).
+		FROM(combined).
+		LIMIT(65)
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -149,20 +187,67 @@ func storeTransitions(ctx context.Context, tx pgx.Tx, changes []transition) erro
 			return err
 		}
 		p := event.Payload
-		batch.Queue(`
-			WITH saved AS (
-			    INSERT INTO goal_completion_state AS s
-			        (goal_id,learner_id,completion_version,verified,goal_version,plan_version,topics,changed_at)
-			    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-			    ON CONFLICT (goal_id) DO UPDATE SET completion_version=EXCLUDED.completion_version,
-			        verified=EXCLUDED.verified,goal_version=EXCLUDED.goal_version,plan_version=EXCLUDED.plan_version,
-			        topics=EXCLUDED.topics,changed_at=EXCLUDED.changed_at
-			    WHERE s.completion_version=$9 AND s.learner_id=$2 RETURNING goal_id
+		goalCompletionState := table.GoalCompletionState.FromSchema("").AS("s")
+		saved := pg.CTE("saved").
+			AS(
+				goalCompletionState.INSERT(
+					goalCompletionState.GoalID,
+					goalCompletionState.LearnerID,
+					goalCompletionState.CompletionVersion,
+					goalCompletionState.Verified,
+					goalCompletionState.GoalVersion,
+					goalCompletionState.PlanVersion,
+					goalCompletionState.Topics,
+					goalCompletionState.ChangedAt,
+				).
+					VALUES(
+						event.AggregateID,
+						p.LearnerID,
+						event.AggregateVersion,
+						event.Type == goalcompletion.Completed,
+						p.GoalVersion,
+						p.PlanVersion,
+						p.TargetTopicIDs,
+						event.OccurredAt,
+					).
+					ON_CONFLICT(goalCompletionState.GoalID).
+					DO_UPDATE(
+						pg.SET(
+							goalCompletionState.CompletionVersion.SET(goalCompletionState.EXCLUDED.CompletionVersion),
+							goalCompletionState.Verified.SET(goalCompletionState.EXCLUDED.Verified),
+							goalCompletionState.GoalVersion.SET(goalCompletionState.EXCLUDED.GoalVersion),
+							goalCompletionState.PlanVersion.SET(goalCompletionState.EXCLUDED.PlanVersion),
+							goalCompletionState.Topics.SET(goalCompletionState.EXCLUDED.Topics),
+							goalCompletionState.ChangedAt.SET(goalCompletionState.EXCLUDED.ChangedAt),
+						).
+							WHERE(
+								pg.AND(
+									goalCompletionState.CompletionVersion.EQ(pg.IntExp(db.Param(change.from))),
+									goalCompletionState.LearnerID.EQ(pg.StringExp(db.Param(p.LearnerID))),
+								),
+							),
+					).
+					RETURNING(goalCompletionState.GoalID.AS("goal_id")),
 			)
-			INSERT INTO goal_completion_outbox (event_id,goal_id,completion_version,payload)
-			SELECT $10,goal_id,$3,$11 FROM saved`, event.AggregateID, p.LearnerID, event.AggregateVersion,
-			event.Type == goalcompletion.Completed, p.GoalVersion, p.PlanVersion, p.TargetTopicIDs,
-			event.OccurredAt, change.from, event.EventID, wire)
+		goalCompletionOutbox := table.GoalCompletionOutbox.FromSchema("")
+		stmt := pg.WITH(saved)(
+			goalCompletionOutbox.INSERT(
+				goalCompletionOutbox.EventID,
+				goalCompletionOutbox.GoalID,
+				goalCompletionOutbox.CompletionVersion,
+				goalCompletionOutbox.Payload,
+			).
+				QUERY(
+					pg.SELECT(
+						db.Param(event.EventID),
+						pg.StringColumn("goal_id").From(saved),
+						db.Param(event.AggregateVersion),
+						db.Param(wire),
+					).
+						FROM(saved),
+				),
+		)
+		db.Queue(batch, stmt)
 	}
 	results := tx.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()

@@ -3,8 +3,11 @@ package catalog
 import (
 	"context"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 type graph struct {
@@ -51,13 +54,44 @@ func (g *graph) acyclic() bool {
 }
 
 func validateGraph(ctx context.Context, tx pgx.Tx, generation int64) error {
-	rows, err := tx.Query(ctx, `SELECT e.topic_id,e.prerequisite_id,(t.topic_id IS NULL OR p.topic_id IS NULL)
-		FROM catalog_projected_prerequisites e
-		LEFT JOIN catalog_projected_topics t ON t.generation=e.generation AND t.topic_id=e.topic_id
-		LEFT JOIN catalog_projected_topics p ON p.generation=e.generation AND p.topic_id=e.prerequisite_id
-		WHERE e.generation=$1 AND NOT e.tombstone
-		  AND (t.topic_id IS NULL OR p.topic_id IS NULL OR NOT (t.tombstone OR p.tombstone))
-		LIMIT $2`, generation, maxGraphEdges+1)
+	catalogProjectedPrerequisites := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+	catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("").AS("t")
+	catalogProjectedTopics2 := table.CatalogProjectedTopics.FromSchema("").AS("p")
+	stmt := pg.SELECT(
+		catalogProjectedPrerequisites.TopicID,
+		catalogProjectedPrerequisites.PrerequisiteID,
+		catalogProjectedTopics.TopicID.IS_NULL().OR(catalogProjectedTopics2.TopicID.IS_NULL()),
+	).
+		FROM(
+			catalogProjectedPrerequisites.LEFT_JOIN(
+				catalogProjectedTopics,
+				pg.AND(
+					catalogProjectedTopics.Generation.EQ(catalogProjectedPrerequisites.Generation),
+					catalogProjectedTopics.TopicID.EQ(catalogProjectedPrerequisites.TopicID),
+				),
+			).
+				LEFT_JOIN(
+					catalogProjectedTopics2,
+					pg.AND(
+						catalogProjectedTopics2.Generation.EQ(catalogProjectedPrerequisites.Generation),
+						catalogProjectedTopics2.TopicID.EQ(catalogProjectedPrerequisites.PrerequisiteID),
+					),
+				),
+		).
+		WHERE(
+			pg.AND(
+				catalogProjectedPrerequisites.Generation.EQ(pg.IntExp(db.Param(generation))),
+				pg.NOT(catalogProjectedPrerequisites.Tombstone),
+				pg.OR(
+					catalogProjectedTopics.TopicID.IS_NULL(),
+					catalogProjectedTopics2.TopicID.IS_NULL(),
+					pg.NOT(catalogProjectedTopics.Tombstone.OR(catalogProjectedTopics2.Tombstone)),
+				),
+			),
+		).
+		FETCH_FIRST(pg.IntExp(db.Param(maxGraphEdges + 1))).
+		ROWS_ONLY()
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -89,30 +123,89 @@ func validateGraph(ctx context.Context, tx pgx.Tx, generation int64) error {
 	return nil
 }
 
-const validateEdgeSQL = `WITH RECURSIVE edge AS (
-			SELECT e.prerequisite_id,(t.topic_id IS NULL OR p.topic_id IS NULL) AS missing,
-			       NOT (t.tombstone OR p.tombstone) AS live
-			FROM catalog_projected_prerequisites e
-			LEFT JOIN catalog_projected_topics t ON t.generation=e.generation AND t.topic_id=e.topic_id
-			LEFT JOIN catalog_projected_topics p ON p.generation=e.generation AND p.topic_id=e.prerequisite_id
-			WHERE e.generation=$1 AND e.topic_id=$2 AND e.prerequisite_id=$3 AND NOT e.tombstone
-		), walk(id) AS (
-			SELECT prerequisite_id FROM edge WHERE live AND NOT missing
-			UNION
-			SELECT e.prerequisite_id FROM walk w
-			JOIN catalog_projected_prerequisites e ON e.generation=$1 AND e.topic_id=w.id AND NOT e.tombstone
-			JOIN catalog_projected_topics p ON p.generation=$1 AND p.topic_id=e.prerequisite_id AND NOT p.tombstone
-			WHERE w.id<>$2
-		)
-		SELECT COALESCE((SELECT missing FROM edge),false), EXISTS(SELECT 1 FROM walk WHERE id=$2)`
-
 func validateEdges(ctx context.Context, tx pgx.Tx, generation int64, events []Event) error {
 	if len(events) == 0 {
 		return nil
 	}
 	batch := &pgx.Batch{}
 	for _, event := range events {
-		batch.Queue(validateEdgeSQL, generation, event.Record.TopicID, event.Record.PrerequisiteID)
+		catalogProjectedPrerequisites := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+		catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("").AS("t")
+		catalogProjectedTopics2 := table.CatalogProjectedTopics.FromSchema("").AS("p")
+		edge := pg.CTE("edge").
+			AS(
+				pg.SELECT(
+					catalogProjectedPrerequisites.PrerequisiteID.AS("prerequisite_id"),
+					catalogProjectedTopics.TopicID.IS_NULL().OR(catalogProjectedTopics2.TopicID.IS_NULL()).AS("missing"),
+					pg.NOT(catalogProjectedTopics.Tombstone.OR(catalogProjectedTopics2.Tombstone)).AS("live"),
+				).
+					FROM(
+						catalogProjectedPrerequisites.LEFT_JOIN(
+							catalogProjectedTopics,
+							pg.AND(
+								catalogProjectedTopics.Generation.EQ(catalogProjectedPrerequisites.Generation),
+								catalogProjectedTopics.TopicID.EQ(catalogProjectedPrerequisites.TopicID),
+							),
+						).
+							LEFT_JOIN(
+								catalogProjectedTopics2,
+								pg.AND(
+									catalogProjectedTopics2.Generation.EQ(catalogProjectedPrerequisites.Generation),
+									catalogProjectedTopics2.TopicID.EQ(catalogProjectedPrerequisites.PrerequisiteID),
+								),
+							),
+					).
+					WHERE(
+						pg.AND(
+							catalogProjectedPrerequisites.Generation.EQ(pg.IntExp(db.Param(generation))),
+							catalogProjectedPrerequisites.TopicID.EQ(pg.StringExp(db.Param(event.Record.TopicID))),
+							catalogProjectedPrerequisites.PrerequisiteID.EQ(pg.StringExp(db.Param(event.Record.PrerequisiteID))),
+							pg.NOT(catalogProjectedPrerequisites.Tombstone),
+						),
+					),
+			)
+		walk := pg.CTE("walk", pg.StringColumn("id"))
+		w := walk.ALIAS("w")
+		catalogProjectedPrerequisites2 := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+		catalogProjectedTopics3 := table.CatalogProjectedTopics.FromSchema("").AS("p")
+		walk.AS(
+			pg.UNION(
+				pg.SELECT(pg.StringColumn("prerequisite_id").From(edge).AS("prerequisite_id")).
+					FROM(edge).
+					WHERE(pg.BoolColumn("live").From(edge).AND(pg.NOT(pg.BoolColumn("missing").From(edge)))),
+				pg.SELECT(catalogProjectedPrerequisites2.PrerequisiteID.AS("prerequisite_id")).
+					FROM(
+						w.INNER_JOIN(
+							catalogProjectedPrerequisites2,
+							pg.AND(
+								catalogProjectedPrerequisites2.Generation.EQ(pg.IntExp(db.Param(generation))),
+								catalogProjectedPrerequisites2.TopicID.EQ(pg.StringColumn("id").From(w)),
+								pg.NOT(catalogProjectedPrerequisites2.Tombstone),
+							),
+						).
+							INNER_JOIN(
+								catalogProjectedTopics3,
+								pg.AND(
+									catalogProjectedTopics3.Generation.EQ(pg.IntExp(db.Param(generation))),
+									catalogProjectedTopics3.TopicID.EQ(catalogProjectedPrerequisites2.PrerequisiteID),
+									pg.NOT(catalogProjectedTopics3.Tombstone),
+								),
+							),
+					).
+					WHERE(pg.StringColumn("id").From(w).NOT_EQ(pg.StringExp(db.Param(event.Record.TopicID)))),
+			),
+		)
+		stmt := pg.WITH_RECURSIVE(edge, walk)(
+			pg.SELECT(
+				pg.COALESCE(pg.WRAP(pg.SELECT(pg.BoolColumn("missing").From(edge)).FROM(edge)), pg.RawBool("FALSE")),
+				pg.EXISTS(
+					pg.SELECT(pg.RawInt("1")).
+						FROM(walk).
+						WHERE(pg.StringColumn("id").From(walk).EQ(pg.StringExp(db.Param(event.Record.TopicID)))),
+				),
+			),
+		)
+		db.Queue(batch, stmt)
 	}
 	results := tx.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()

@@ -6,7 +6,10 @@ import (
 	"slices"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 	"github.com/overmindv/recommendations/internal/ranking"
 )
@@ -26,8 +29,37 @@ func observeNextCheck(ctx context.Context, tx pgx.Tx, actor string, view *View) 
 		return nil
 	}
 	var grade Assessment
-	err := tx.QueryRow(ctx, "SELECT first.verdict,first.graded_at "+eligibleCheck,
-		actor, item.ID, item.RevisionID, item.TopicID, item.evidenceSince).Scan(&grade.Verdict, &grade.GradedAt)
+	learningTaskOutcomes := table.LearningTaskOutcomes.FromSchema("")
+	first := pg.SELECT(
+		learningTaskOutcomes.SubmissionID.AS("submission_id"),
+		learningTaskOutcomes.EventID.AS("event_id"),
+		learningTaskOutcomes.CorrectionVersion.AS("correction_version"),
+		learningTaskOutcomes.Verdict.AS("verdict"),
+		learningTaskOutcomes.GradedAt.AS("graded_at"),
+		learningTaskOutcomes.TaskVersionID.AS("task_version_id"),
+		learningTaskOutcomes.TopicIds.AS("topic_ids"),
+	).
+		FROM(learningTaskOutcomes).
+		WHERE(
+			pg.AND(
+				learningTaskOutcomes.LearnerID.EQ(pg.StringExp(db.Param(actor))),
+				learningTaskOutcomes.TaskID.EQ(pg.StringExp(db.Param(item.ID))),
+				learningTaskOutcomes.EvidenceKind.EQ(pg.RawString("'independent'")),
+				learningTaskOutcomes.GradedAt.LT_EQ(db.StatementTimestamp()),
+			),
+		).
+		ORDER_BY(learningTaskOutcomes.GradedAt.ASC(), learningTaskOutcomes.SubmissionID.ASC()).
+		LIMIT(1).AsTable("first")
+	stmt := pg.SELECT(pg.StringColumn("verdict").From(first), pg.TimestampzColumn("graded_at").From(first)).
+		FROM(first).
+		WHERE(
+			pg.AND(
+				pg.StringColumn("task_version_id").From(first).EQ(pg.StringExp(db.Param(item.RevisionID))),
+				pg.StringExp(db.Param(item.TopicID)).EQ(pg.ANY(pg.StringArrayColumn("topic_ids").From(first))),
+				pg.TimestampzColumn("graded_at").From(first).GT_EQ(pg.TimestampzExp(db.Param(item.evidenceSince))),
+			),
+		)
+	err := db.QueryRow(ctx, tx, stmt).Scan(&grade.Verdict, &grade.GradedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -153,8 +185,16 @@ func saveRebuiltVersion(ctx context.Context, tx pgx.Tx, source Sources, view Vie
 			}
 		}
 	}
-	tag, err := tx.Exec(ctx, "UPDATE study_plan_heads SET version=$3 WHERE goal_id=$1 AND version=$2",
-		view.GoalID, view.Version, version)
+	studyPlanHeads := table.StudyPlanHeads.FromSchema("")
+	stmt := studyPlanHeads.UPDATE(studyPlanHeads.Version).
+		SET(db.Param(version)).
+		WHERE(
+			pg.AND(
+				studyPlanHeads.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+				studyPlanHeads.Version.EQ(pg.IntExp(db.Param(view.Version))),
+			),
+		)
+	tag, err := db.ExecStmt(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -167,30 +207,147 @@ func saveRebuiltVersion(ctx context.Context, tx pgx.Tx, source Sources, view Vie
 
 func carryProgress(ctx context.Context, tx pgx.Tx, view View, version int64, oldOrd, newOrd []int) error {
 	batch := &pgx.Batch{}
-	batch.Queue(`
-		UPDATE study_plan_items AS target SET evidence_since=COALESCE(source.evidence_since,$6::timestamptz)
-		FROM unnest($4::integer[],$5::integer[]) AS pairs(previous,current)
-		JOIN study_plan_items AS source ON source.goal_id=$1 AND source.plan_version=$2 AND source.ordinal=pairs.previous
-		WHERE target.goal_id=$1 AND target.plan_version=$3 AND target.ordinal=pairs.current`,
-		view.GoalID, view.Version, version, oldOrd, newOrd, view.CreatedAt)
-	batch.Queue(`
-		INSERT INTO study_plan_activity (goal_id,plan_version,ordinal,started_at,completed_at)
-		SELECT $1,$3,pairs.current,a.started_at,a.completed_at
-		FROM unnest($4::integer[],$5::integer[]) AS pairs(previous,current)
-		JOIN study_plan_activity AS a ON a.goal_id=$1 AND a.plan_version=$2 AND a.ordinal=pairs.previous`,
-		view.GoalID, view.Version, version, oldOrd, newOrd)
-	batch.Queue(`
-		INSERT INTO study_plan_assessments (goal_id,plan_version,ordinal,submission_id,event_id,correction_version,verdict,graded_at)
-		SELECT $1,$3,pairs.current,a.submission_id,a.event_id,a.correction_version,a.verdict,a.graded_at
-		FROM unnest($4::integer[],$5::integer[]) AS pairs(previous,current)
-		JOIN study_plan_assessments AS a ON a.goal_id=$1 AND a.plan_version=$2 AND a.ordinal=pairs.previous`,
-		view.GoalID, view.Version, version, oldOrd, newOrd)
-	batch.Queue(`
-		INSERT INTO study_plan_explanations (goal_id,plan_version,ordinal,details)
-		SELECT $1,$3,pairs.current,e.details
-		FROM unnest($4::integer[],$5::integer[]) AS pairs(previous,current)
-		JOIN study_plan_explanations AS e ON e.goal_id=$1 AND e.plan_version=$2 AND e.ordinal=pairs.previous`,
-		view.GoalID, view.Version, version, oldOrd, newOrd)
+	target := table.StudyPlanItems.FromSchema("").AS("target")
+	pairs := pg.LATERAL(
+		pg.SELECT(
+			pg.Func("unnest", pg.CAST(db.Param(oldOrd)).AS_INTEGER_ARRAY()).AS("previous"),
+			pg.Func("unnest", pg.CAST(db.Param(newOrd)).AS_INTEGER_ARRAY()).AS("current"),
+		),
+	).
+		AS("pairs")
+	source := table.StudyPlanItems.FromSchema("").AS("source")
+	stmt := target.UPDATE(target.EvidenceSince).
+		SET(pg.COALESCE(source.EvidenceSince, pg.CAST(db.Param(view.CreatedAt)).AS_TIMESTAMPZ())).
+		FROM(
+			pairs.INNER_JOIN(
+				source,
+				pg.AND(
+					source.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+					source.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+					source.Ordinal.EQ(pg.IntegerColumn("previous").From(pairs)),
+				),
+			),
+		).
+		WHERE(
+			pg.AND(
+				target.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+				target.PlanVersion.EQ(pg.IntExp(db.Param(version))),
+				target.Ordinal.EQ(pg.IntegerColumn("current").From(pairs)),
+			),
+		)
+	db.Queue(batch, stmt)
+	studyPlanActivity := table.StudyPlanActivity.FromSchema("")
+	pairs2 := pg.LATERAL(
+		pg.SELECT(
+			pg.Func("unnest", pg.CAST(db.Param(oldOrd)).AS_INTEGER_ARRAY()).AS("previous"),
+			pg.Func("unnest", pg.CAST(db.Param(newOrd)).AS_INTEGER_ARRAY()).AS("current"),
+		),
+	).
+		AS("pairs")
+	studyPlanActivity2 := table.StudyPlanActivity.FromSchema("").AS("a")
+	stmt2 := studyPlanActivity.INSERT(
+		studyPlanActivity.GoalID,
+		studyPlanActivity.PlanVersion,
+		studyPlanActivity.Ordinal,
+		studyPlanActivity.StartedAt,
+		studyPlanActivity.CompletedAt,
+	).
+		QUERY(
+			pg.SELECT(
+				db.Param(view.GoalID),
+				db.Param(version),
+				pg.IntegerColumn("current").From(pairs2),
+				studyPlanActivity2.StartedAt,
+				studyPlanActivity2.CompletedAt,
+			).
+				FROM(
+					pairs2.INNER_JOIN(
+						studyPlanActivity2,
+						pg.AND(
+							studyPlanActivity2.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+							studyPlanActivity2.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+							studyPlanActivity2.Ordinal.EQ(pg.IntegerColumn("previous").From(pairs2)),
+						),
+					),
+				),
+		)
+	db.Queue(batch, stmt2)
+	studyPlanAssessments := table.StudyPlanAssessments.FromSchema("")
+	pairs3 := pg.LATERAL(
+		pg.SELECT(
+			pg.Func("unnest", pg.CAST(db.Param(oldOrd)).AS_INTEGER_ARRAY()).AS("previous"),
+			pg.Func("unnest", pg.CAST(db.Param(newOrd)).AS_INTEGER_ARRAY()).AS("current"),
+		),
+	).
+		AS("pairs")
+	studyPlanAssessments2 := table.StudyPlanAssessments.FromSchema("").AS("a")
+	stmt3 := studyPlanAssessments.INSERT(
+		studyPlanAssessments.GoalID,
+		studyPlanAssessments.PlanVersion,
+		studyPlanAssessments.Ordinal,
+		studyPlanAssessments.SubmissionID,
+		studyPlanAssessments.EventID,
+		studyPlanAssessments.CorrectionVersion,
+		studyPlanAssessments.Verdict,
+		studyPlanAssessments.GradedAt,
+	).
+		QUERY(
+			pg.SELECT(
+				db.Param(view.GoalID),
+				db.Param(version),
+				pg.IntegerColumn("current").From(pairs3),
+				studyPlanAssessments2.SubmissionID,
+				studyPlanAssessments2.EventID,
+				studyPlanAssessments2.CorrectionVersion,
+				studyPlanAssessments2.Verdict,
+				studyPlanAssessments2.GradedAt,
+			).
+				FROM(
+					pairs3.INNER_JOIN(
+						studyPlanAssessments2,
+						pg.AND(
+							studyPlanAssessments2.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+							studyPlanAssessments2.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+							studyPlanAssessments2.Ordinal.EQ(pg.IntegerColumn("previous").From(pairs3)),
+						),
+					),
+				),
+		)
+	db.Queue(batch, stmt3)
+	studyPlanExplanations := table.StudyPlanExplanations.FromSchema("")
+	pairs4 := pg.LATERAL(
+		pg.SELECT(
+			pg.Func("unnest", pg.CAST(db.Param(oldOrd)).AS_INTEGER_ARRAY()).AS("previous"),
+			pg.Func("unnest", pg.CAST(db.Param(newOrd)).AS_INTEGER_ARRAY()).AS("current"),
+		),
+	).
+		AS("pairs")
+	studyPlanExplanations2 := table.StudyPlanExplanations.FromSchema("").AS("e")
+	stmt4 := studyPlanExplanations.INSERT(
+		studyPlanExplanations.GoalID,
+		studyPlanExplanations.PlanVersion,
+		studyPlanExplanations.Ordinal,
+		studyPlanExplanations.Details,
+	).
+		QUERY(
+			pg.SELECT(
+				db.Param(view.GoalID),
+				db.Param(version),
+				pg.IntegerColumn("current").From(pairs4),
+				studyPlanExplanations2.Details,
+			).
+				FROM(
+					pairs4.INNER_JOIN(
+						studyPlanExplanations2,
+						pg.AND(
+							studyPlanExplanations2.GoalID.EQ(pg.StringExp(db.Param(view.GoalID))),
+							studyPlanExplanations2.PlanVersion.EQ(pg.IntExp(db.Param(view.Version))),
+							studyPlanExplanations2.Ordinal.EQ(pg.IntegerColumn("previous").From(pairs4)),
+						),
+					),
+				),
+		)
+	db.Queue(batch, stmt4)
 
 	return tx.SendBatch(ctx, batch).Close()
 }

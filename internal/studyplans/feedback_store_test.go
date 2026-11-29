@@ -172,6 +172,43 @@ func TestPostgresFeedbackPauseResumeAndResizeKeepStartedSteps(t *testing.T) {
 	}
 }
 
+func TestPostgresFeedbackSetBudgetPreservesBigintGoalVersion(t *testing.T) {
+	t.Parallel()
+
+	ctx, pool := t.Context(), studyTestPool(t)
+	store := NewPostgres(pool)
+	id, _ := readyFixturePlan(t, pool, store)
+	actor, goal := id(1), id(3)
+	cleanupFeedbackQueue(t, pool, goal)
+	const previous int64 = 1<<31 - 1
+	for _, statement := range []string{
+		"UPDATE learner_goals SET version=$2 WHERE id=$1",
+		"UPDATE study_plan_versions SET goal_version=$2 WHERE goal_id=$1",
+	} {
+		if _, err := pool.Exec(ctx, statement, goal, previous); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO study_plan_feedback_state (goal_id) VALUES ($1)", goal); err != nil {
+		t.Fatal(err)
+	}
+	feedback := Feedback{RequestID: id(76), PlanVersion: 1, Action: FeedbackSetBudget, WeeklyMinutes: new(7)}
+	if _, err := store.SubmitFeedback(ctx, actor, goal, feedback); err != nil {
+		t.Fatal(err)
+	}
+
+	var goalVersion, budgetGoalVersion, budgetFromPlan int64
+	var minutes int
+	err := pool.QueryRow(ctx, `
+		SELECT g.version, g.weekly_minutes, s.budget_goal_version, s.budget_from_plan
+		FROM learner_goals g JOIN study_plan_feedback_state s ON s.goal_id=g.id
+		WHERE g.id=$1`, goal).Scan(&goalVersion, &minutes, &budgetGoalVersion, &budgetFromPlan)
+	if err != nil || goalVersion != previous+1 || minutes != 7 || budgetGoalVersion != goalVersion || budgetFromPlan != 1 {
+		t.Fatalf("goal version %d, minutes %d, budget goal version %d, budget plan %d: %v",
+			goalVersion, minutes, budgetGoalVersion, budgetFromPlan, err)
+	}
+}
+
 //nolint:paralleltest // Воркер читает общую очередь пересчета в выделенной БД.
 func TestPostgresFeedbackSkipCheckStillRequiresAnIndependentGrade(t *testing.T) {
 	ctx, pool := t.Context(), studyTestPool(t)

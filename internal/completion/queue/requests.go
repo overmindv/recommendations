@@ -3,7 +3,10 @@ package queue
 import (
 	"context"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 func Request(ctx context.Context, tx pgx.Tx, learners []string) error {
@@ -14,7 +17,12 @@ func RequestReplay(ctx context.Context, tx pgx.Tx, goals []string, allowNew bool
 	if len(goals) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, "SELECT DISTINCT user_id::text FROM learner_goals WHERE id=ANY($1::uuid[])", goals)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := pg.SELECT(pg.CAST(learnerGoals.UserID).AS_TEXT()).
+		DISTINCT().
+		FROM(learnerGoals).
+		WHERE(learnerGoals.ID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(goals)).AS("uuid[]")))))
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return err
 	}
@@ -30,18 +38,52 @@ func request(ctx context.Context, tx pgx.Tx, learners []string, allowNew bool) e
 	if len(learners) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO goal_completion_checks AS q (learner_id)
-		SELECT wanted.id FROM (SELECT DISTINCT id FROM unnest($1::uuid[]) AS input(id)) AS wanted
-		WHERE ($2 AND EXISTS (
-		    SELECT 1 FROM learner_goals AS g JOIN study_plan_heads AS h ON h.goal_id=g.id
-		    WHERE g.user_id=wanted.id AND g.active
-		)) OR EXISTS (
-		    SELECT 1 FROM goal_completion_state AS s WHERE s.learner_id=wanted.id AND s.verified
+	goalCompletionChecks := table.GoalCompletionChecks.FromSchema("").AS("q")
+	input := pg.LATERAL(pg.SELECT(pg.Func(
+		"unnest",
+		pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(learners)).AS("uuid[]")),
+	).AS("id"))).
+		AS("input")
+	wanted := pg.SELECT(pg.StringColumn("id").From(input).AS("id")).DISTINCT().FROM(input).AsTable("wanted")
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	studyPlanHeads := table.StudyPlanHeads.FromSchema("").AS("h")
+	goalCompletionState := table.GoalCompletionState.FromSchema("").AS("s")
+	stmt := goalCompletionChecks.INSERT(goalCompletionChecks.LearnerID).
+		QUERY(
+			pg.SELECT(pg.StringColumn("id").From(wanted)).
+				FROM(wanted).
+				WHERE(
+					pg.OR(
+						pg.AND(
+							pg.BoolExp(db.Param(allowNew)),
+							pg.EXISTS(
+								pg.SELECT(pg.RawInt("1")).
+									FROM(learnerGoals.INNER_JOIN(studyPlanHeads, studyPlanHeads.GoalID.EQ(learnerGoals.ID))).
+									WHERE(learnerGoals.UserID.EQ(pg.StringColumn("id").From(wanted)).AND(learnerGoals.Active)),
+							),
+						),
+						pg.EXISTS(
+							pg.SELECT(pg.RawInt("1")).
+								FROM(goalCompletionState).
+								WHERE(
+									pg.AND(goalCompletionState.LearnerID.EQ(pg.StringColumn("id").From(wanted)), goalCompletionState.Verified),
+								),
+						),
+					),
+				).
+				ORDER_BY(pg.StringColumn("id").From(wanted).ASC()),
+		).
+		ON_CONFLICT(goalCompletionChecks.LearnerID).
+		DO_UPDATE(
+			pg.SET(
+				goalCompletionChecks.Token.SET(goalCompletionChecks.EXCLUDED.Token),
+				goalCompletionChecks.ReadyAt.SET(pg.TimestampzExp(pg.LEAST(
+					goalCompletionChecks.ReadyAt,
+					goalCompletionChecks.EXCLUDED.ReadyAt,
+				))),
+			),
 		)
-		ORDER BY wanted.id
-		ON CONFLICT (learner_id) DO UPDATE SET token=EXCLUDED.token,
-		    ready_at=LEAST(q.ready_at,EXCLUDED.ready_at)`, learners, allowNew)
+	_, err := db.ExecStmt(ctx, tx, stmt)
 
 	return err
 }

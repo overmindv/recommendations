@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/diagnostic"
 	"github.com/overmindv/recommendations/internal/mastery"
 	"github.com/overmindv/recommendations/internal/planner"
@@ -96,61 +99,159 @@ func (e *Eligibility) CheckDiagnostic(ctx context.Context, tasks []diagnostic.Ca
 	return nil
 }
 
-const diagnosticCandidatesSQL = `
-	WITH graph AS (
-	    SELECT active_generation AS generation FROM catalog_projection_state
-	    WHERE singleton AND active_generation > 0 LIMIT 1
-	), active_tasks AS (
-	    SELECT active_generation FROM resource_projection_checkpoints
-	    WHERE origin = 'tasks' AND active_generation > 0 LIMIT 1
-	), targets AS (
-	    SELECT t.topic_id
-	    FROM graph AS g CROSS JOIN unnest($1::uuid[]) AS wanted(id)
-	    CROSS JOIN LATERAL (
-	        SELECT topic_id FROM catalog_projected_topics
-	        WHERE generation = g.generation AND topic_id = wanted.id AND NOT tombstone AND metadata->>'status' = 'active'
-	        LIMIT 1
-	    ) AS t
-	), prerequisites AS (
-	    SELECT DISTINCT next.topic_id
-	    FROM targets AS t CROSS JOIN graph AS g
-	    CROSS JOIN LATERAL (
-	        SELECT e.prerequisite_id AS topic_id FROM catalog_projected_prerequisites AS e
-	        WHERE e.generation = g.generation AND e.topic_id = t.topic_id AND NOT e.tombstone
-	          AND e.prerequisite_id <> ALL($1::uuid[])
-	          AND (
-	              SELECT 1 FROM catalog_projected_topics AS p
-	              WHERE p.generation = g.generation AND p.topic_id = e.prerequisite_id
-	                AND NOT p.tombstone AND p.metadata->>'status' = 'active'
-	              LIMIT 1
-	          ) IS NOT NULL
-	        ORDER BY e.prerequisite_id LIMIT $2
-	    ) AS next
-	    ORDER BY next.topic_id LIMIT $2
-	), topics AS (
-	    SELECT topic_id, true AS target FROM targets
-	    UNION ALL SELECT topic_id, false FROM prerequisites
-	)
-	SELECT t.topic_id::text, t.target, r.resource_id::text, i.revision_id::text, r.diagnostic_minutes
-	FROM topics AS t CROSS JOIN active_tasks AS a
-	LEFT JOIN LATERAL (
-	    SELECT m.resource_id, m.diagnostic_minutes FROM resource_projection_topics AS m
-	    WHERE m.origin = 'tasks' AND m.generation = a.active_generation AND m.topic_id = t.topic_id
-	      AND m.diagnostic_minutes BETWEEN 1 AND $3::smallint
-	    ORDER BY m.diagnostic_minutes, m.weight DESC, m.resource_id LIMIT $4
-	) AS r ON true
-	LEFT JOIN LATERAL (
-	    SELECT revision_id FROM resource_projection_items
-	    WHERE origin = 'tasks' AND generation = a.active_generation AND resource_id = r.resource_id
-	      AND (metadata->>'EstimatedMinutes')::integer = r.diagnostic_minutes
-	    LIMIT 1
-	) AS i ON true`
-
 func (s *Store) diagnosticCandidates(ctx context.Context, targets []string, budget, prerequisites, limit int) (diagnostic.Scope, []diagnostic.Candidate, error) {
 	if err := s.readyOrigin(ctx, Tasks); err != nil {
 		return diagnostic.Scope{}, nil, err
 	}
-	rows, err := s.pool.Query(ctx, diagnosticCandidatesSQL, targets, prerequisites, budget, limit)
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("")
+	graph := pg.CTE("graph").
+		AS(
+			pg.SELECT(catalogProjectionState.ActiveGeneration.AS("generation")).
+				FROM(catalogProjectionState).
+				WHERE(catalogProjectionState.Singleton.AND(catalogProjectionState.ActiveGeneration.GT(pg.RawInt("0")))).
+				LIMIT(1),
+		)
+	resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("")
+	activeTasks := pg.CTE("active_tasks").
+		AS(
+			pg.SELECT(resourceProjectionCheckpoints.ActiveGeneration.AS("active_generation")).
+				FROM(resourceProjectionCheckpoints).
+				WHERE(
+					pg.AND(
+						resourceProjectionCheckpoints.Origin.EQ(pg.RawString("'tasks'")),
+						resourceProjectionCheckpoints.ActiveGeneration.GT(pg.RawInt("0")),
+					),
+				).
+				LIMIT(1),
+		)
+	g := graph.ALIAS("g")
+	wanted := pg.LATERAL(pg.SELECT(pg.Func(
+		"unnest",
+		pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(targets)).AS("uuid[]")),
+	).AS("id"))).
+		AS("wanted")
+	catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("")
+	t := pg.LATERAL(
+		pg.SELECT(catalogProjectedTopics.TopicID.AS("topic_id")).
+			FROM(catalogProjectedTopics).
+			WHERE(
+				pg.AND(
+					catalogProjectedTopics.Generation.EQ(pg.IntegerColumn("generation").From(g)),
+					catalogProjectedTopics.TopicID.EQ(pg.StringColumn("id").From(wanted)),
+					pg.NOT(catalogProjectedTopics.Tombstone),
+					pg.StringExp(pg.BinaryOperator(catalogProjectedTopics.Metadata, pg.RawString("'status'"), "->>")).
+						EQ(pg.RawString("'active'")),
+				),
+			).
+			LIMIT(1),
+	).
+		AS("t")
+	targets2 := pg.CTE("targets").
+		AS(pg.SELECT(pg.StringColumn("topic_id").From(t).AS("topic_id")).FROM(g.CROSS_JOIN(wanted).CROSS_JOIN(t)))
+	t2 := targets2.ALIAS("t")
+	g2 := graph.ALIAS("g")
+	catalogProjectedPrerequisites := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+	catalogProjectedTopics2 := table.CatalogProjectedTopics.FromSchema("").AS("p")
+	next := pg.LATERAL(
+		pg.SELECT(catalogProjectedPrerequisites.PrerequisiteID.AS("topic_id")).
+			FROM(catalogProjectedPrerequisites).
+			WHERE(
+				pg.AND(
+					catalogProjectedPrerequisites.Generation.EQ(pg.IntegerColumn("generation").From(g2)),
+					catalogProjectedPrerequisites.TopicID.EQ(pg.StringColumn("topic_id").From(t2)),
+					pg.NOT(catalogProjectedPrerequisites.Tombstone),
+					catalogProjectedPrerequisites.PrerequisiteID.NOT_EQ(pg.ALL(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(targets)).AS("uuid[]")))),
+					pg.WRAP(
+						pg.SELECT(pg.RawInt("1")).
+							FROM(catalogProjectedTopics2).
+							WHERE(
+								pg.AND(
+									catalogProjectedTopics2.Generation.EQ(pg.IntegerColumn("generation").From(g2)),
+									catalogProjectedTopics2.TopicID.EQ(catalogProjectedPrerequisites.PrerequisiteID),
+									pg.NOT(catalogProjectedTopics2.Tombstone),
+									pg.StringExp(pg.BinaryOperator(catalogProjectedTopics2.Metadata, pg.RawString("'status'"), "->>")).
+										EQ(pg.RawString("'active'")),
+								),
+							).
+							LIMIT(1),
+					).
+						IS_NOT_NULL(),
+				),
+			).
+			ORDER_BY(catalogProjectedPrerequisites.PrerequisiteID.ASC()).
+			FETCH_FIRST(pg.IntExp(db.Param(prerequisites))).
+			ROWS_ONLY(),
+	).
+		AS("next")
+	prerequisites2 := pg.CTE("prerequisites").
+		AS(
+			pg.SELECT(pg.StringColumn("topic_id").From(next).AS("topic_id")).
+				DISTINCT().
+				FROM(t2.CROSS_JOIN(g2).CROSS_JOIN(next)).
+				ORDER_BY(pg.StringColumn("topic_id").From(next).ASC()).
+				FETCH_FIRST(pg.IntExp(db.Param(prerequisites))).
+				ROWS_ONLY(),
+		)
+	topics := pg.CTE("topics").
+		AS(
+			pg.UNION_ALL(
+				pg.SELECT(pg.StringColumn("topic_id").From(targets2).AS("topic_id"), pg.RawBool("TRUE").AS("target")).FROM(targets2),
+				pg.SELECT(pg.StringColumn("topic_id").From(prerequisites2).AS("topic_id"), pg.RawBool("FALSE")).FROM(prerequisites2),
+			),
+		)
+	t3 := topics.ALIAS("t")
+	a := activeTasks.ALIAS("a")
+	resourceProjectionTopics := table.ResourceProjectionTopics.FromSchema("").AS("m")
+	r := pg.LATERAL(
+		pg.SELECT(
+			resourceProjectionTopics.ResourceID.AS("resource_id"),
+			resourceProjectionTopics.DiagnosticMinutes.AS("diagnostic_minutes"),
+		).
+			FROM(resourceProjectionTopics).
+			WHERE(
+				pg.AND(
+					resourceProjectionTopics.Origin.EQ(pg.RawString("'tasks'")),
+					resourceProjectionTopics.Generation.EQ(pg.IntegerColumn("active_generation").From(a)),
+					resourceProjectionTopics.TopicID.EQ(pg.StringColumn("topic_id").From(t3)),
+					resourceProjectionTopics.DiagnosticMinutes.BETWEEN(pg.RawInt("1"), pg.CAST(db.Param(budget)).AS_SMALLINT()),
+				),
+			).
+			ORDER_BY(
+				resourceProjectionTopics.DiagnosticMinutes.ASC(),
+				resourceProjectionTopics.Weight.DESC(),
+				resourceProjectionTopics.ResourceID.ASC(),
+			).
+			FETCH_FIRST(pg.IntExp(db.Param(limit))).
+			ROWS_ONLY(),
+	).
+		AS("r")
+	resourceProjectionItems := table.ResourceProjectionItems.FromSchema("")
+	i := pg.LATERAL(
+		pg.SELECT(resourceProjectionItems.RevisionID.AS("revision_id")).
+			FROM(resourceProjectionItems).
+			WHERE(
+				pg.AND(
+					resourceProjectionItems.Origin.EQ(pg.RawString("'tasks'")),
+					resourceProjectionItems.Generation.EQ(pg.IntegerColumn("active_generation").From(a)),
+					resourceProjectionItems.ResourceID.EQ(pg.StringColumn("resource_id").From(r)),
+					pg.CAST(
+						pg.StringExp(pg.BinaryOperator(resourceProjectionItems.Metadata, pg.RawString("'EstimatedMinutes'"), "->>")),
+					).
+						AS_INTEGER().
+						EQ(pg.IntegerColumn("diagnostic_minutes").From(r)),
+				),
+			).
+			LIMIT(1),
+	).
+		AS("i")
+	stmt := pg.WITH(
+		graph,
+		activeTasks,
+		targets2,
+		prerequisites2,
+		topics,
+	)(pg.SELECT(pg.CAST(pg.StringColumn("topic_id").From(t3)).AS_TEXT(), pg.BoolColumn("target").From(t3), pg.CAST(pg.StringColumn("resource_id").From(r)).AS_TEXT(), pg.CAST(pg.StringColumn("revision_id").From(i)).AS_TEXT(), pg.IntegerColumn("diagnostic_minutes").From(r)).FROM(t3.CROSS_JOIN(a).LEFT_JOIN(r, pg.RawBool("TRUE")).LEFT_JOIN(i, pg.RawBool("TRUE"))))
+	rows, err := db.QueryRows(ctx, s.pool, stmt)
 	if err != nil {
 		return diagnostic.Scope{}, nil, fmt.Errorf("look up diagnostic candidates: %w", err)
 	}
