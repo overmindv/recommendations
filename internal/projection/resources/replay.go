@@ -6,8 +6,11 @@ import (
 	"maps"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 )
 
@@ -96,12 +99,42 @@ type projectionExecer interface {
 }
 
 func touchProjection(ctx context.Context, writer projectionExecer, st checkpoint, age time.Duration) error {
-	_, err := writer.Exec(ctx, `
-		UPDATE resource_projection_checkpoints
-		SET last_synced_at=statement_timestamp()-$3::bigint*interval '1 microsecond'
-		WHERE origin=$1 AND revision=$2 AND (last_synced_at IS NULL OR
-		    last_synced_at<statement_timestamp()-$3::bigint*interval '1 microsecond'-interval '5 seconds')`,
-		st.Origin, st.Revision, max(0, age.Microseconds()))
+	resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("")
+	stmt := resourceProjectionCheckpoints.UPDATE(resourceProjectionCheckpoints.LastSyncedAt).
+		SET(
+			pg.BinaryOperator(
+				db.StatementTimestamp(),
+				pg.BinaryOperator(pg.CAST(db.Param(max(0, age.Microseconds()))).AS_BIGINT(), pg.INTERVAL(1, pg.MICROSECOND), "*"),
+				"-",
+			),
+		).
+		WHERE(
+			pg.AND(
+				resourceProjectionCheckpoints.Origin.EQ(pg.StringExp(db.Param(st.Origin))),
+				resourceProjectionCheckpoints.Revision.EQ(pg.IntExp(db.Param(st.Revision))),
+				pg.OR(
+					resourceProjectionCheckpoints.LastSyncedAt.IS_NULL(),
+					resourceProjectionCheckpoints.LastSyncedAt.LT(
+						pg.TimestampzExp(
+							pg.BinaryOperator(
+								pg.BinaryOperator(
+									db.StatementTimestamp(),
+									pg.BinaryOperator(
+										pg.CAST(db.Param(max(0, age.Microseconds()))).AS_BIGINT(),
+										pg.INTERVAL(1, pg.MICROSECOND),
+										"*",
+									),
+									"-",
+								),
+								pg.INTERVAL(5, pg.SECOND),
+								"-",
+							),
+						),
+					),
+				),
+			),
+		)
+	_, err := db.ExecStmt(ctx, writer, stmt)
 
 	return err
 }
@@ -144,9 +177,6 @@ func applyEvents(ctx context.Context, tx pgx.Tx, state checkpoint, incoming []Ev
 		byID[identity.ID], byVersion[identity.Version] = identity, identity
 	}
 
-	const insertInbox = `
-		INSERT INTO resource_projection_inbox (origin, generation, event_id, resource_version, fingerprint)
-		VALUES ($1, $2, $3, $4, $5)`
 	records := make(map[string]Record, len(events))
 	for _, event := range events {
 		identity := eventIdentity{ID: event.ID, Version: event.Record.Version, Fingerprint: event.Fingerprint}
@@ -161,7 +191,16 @@ func applyEvents(ctx context.Context, tx pgx.Tx, state checkpoint, incoming []Ev
 			return errEventConflict
 		}
 		byID[identity.ID], byVersion[identity.Version] = identity, identity
-		batch.Queue(insertInbox, state.Origin, state.Active, identity.ID, identity.Version, identity.Fingerprint[:])
+		resourceProjectionInbox := table.ResourceProjectionInbox.FromSchema("")
+		stmt := resourceProjectionInbox.INSERT(
+			resourceProjectionInbox.Origin,
+			resourceProjectionInbox.Generation,
+			resourceProjectionInbox.EventID,
+			resourceProjectionInbox.ResourceVersion,
+			resourceProjectionInbox.Fingerprint,
+		).
+			VALUES(state.Origin, state.Active, identity.ID, identity.Version, identity.Fingerprint[:])
+		db.Queue(batch, stmt)
 		// В одной пачке применяется только последняя версия каждого ресурса.
 		if previous, ok := records[event.Record.ID]; !ok || previous.Version < identity.Version {
 			records[event.Record.ID] = event.Record
@@ -175,11 +214,25 @@ func applyEvents(ctx context.Context, tx pgx.Tx, state checkpoint, incoming []Ev
 }
 
 func existingIdentities(ctx context.Context, tx pgx.Tx, state checkpoint, ids []string, versions []int64) ([]eventIdentity, error) {
-	const query = `
-		SELECT event_id::text, resource_version, fingerprint
-		FROM resource_projection_inbox
-		WHERE origin = $1 AND generation = $2 AND (event_id = ANY($3::uuid[]) OR resource_version = ANY($4::bigint[]))`
-	rows, err := tx.Query(ctx, query, state.Origin, state.Active, ids, versions)
+
+	resourceProjectionInbox := table.ResourceProjectionInbox.FromSchema("")
+	stmt := pg.SELECT(
+		pg.CAST(resourceProjectionInbox.EventID).AS_TEXT(),
+		resourceProjectionInbox.ResourceVersion,
+		resourceProjectionInbox.Fingerprint,
+	).
+		FROM(resourceProjectionInbox).
+		WHERE(
+			pg.AND(
+				resourceProjectionInbox.Origin.EQ(pg.StringExp(db.Param(state.Origin))),
+				resourceProjectionInbox.Generation.EQ(pg.IntExp(db.Param(state.Active))),
+				pg.OR(
+					resourceProjectionInbox.EventID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(ids)).AS("uuid[]")))),
+					resourceProjectionInbox.ResourceVersion.EQ(pg.ANY(pg.CAST(db.Param(versions)).AS_BIGINT_ARRAY())),
+				),
+			),
+		)
+	rows, err := db.QueryRows(ctx, tx, stmt)
 	if err != nil {
 		return nil, fmt.Errorf("load resource event identities: %w", err)
 	}

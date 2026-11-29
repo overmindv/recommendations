@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 var (
@@ -49,8 +52,6 @@ type Store struct {
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-const checkpointSQL = "SELECT revision, active_generation, progress FROM resource_projection_checkpoints WHERE origin = $1"
-
 func scanCheckpoint(row pgx.Row, origin Origin) (checkpoint, error) {
 	out := checkpoint{Origin: origin}
 	var raw []byte
@@ -65,12 +66,30 @@ func scanCheckpoint(row pgx.Row, origin Origin) (checkpoint, error) {
 }
 
 func (s *Store) load(ctx context.Context, origin Origin) (checkpoint, error) {
-	return scanCheckpoint(s.pool.QueryRow(ctx, checkpointSQL, origin), origin)
+	resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("")
+	stmt := pg.SELECT(
+		resourceProjectionCheckpoints.Revision,
+		resourceProjectionCheckpoints.ActiveGeneration,
+		resourceProjectionCheckpoints.Progress,
+	).
+		FROM(resourceProjectionCheckpoints).
+		WHERE(resourceProjectionCheckpoints.Origin.EQ(pg.StringExp(db.Param(origin))))
+
+	return scanCheckpoint(db.QueryRow(ctx, s.pool, stmt), origin)
 }
 
 func (s *Store) write(ctx context.Context, expected checkpoint, apply func(pgx.Tx, *checkpoint) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		current, err := scanCheckpoint(tx.QueryRow(ctx, checkpointSQL+" FOR UPDATE", expected.Origin), expected.Origin)
+		resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("")
+		stmt := pg.SELECT(
+			resourceProjectionCheckpoints.Revision,
+			resourceProjectionCheckpoints.ActiveGeneration,
+			resourceProjectionCheckpoints.Progress,
+		).
+			FROM(resourceProjectionCheckpoints).
+			WHERE(resourceProjectionCheckpoints.Origin.EQ(pg.StringExp(db.Param(expected.Origin)))).
+			FOR(pg.UPDATE())
+		current, err := scanCheckpoint(db.QueryRow(ctx, tx, stmt), expected.Origin)
 		if err != nil {
 			return err
 		}
@@ -84,10 +103,15 @@ func (s *Store) write(ctx context.Context, expected checkpoint, apply func(pgx.T
 		if err != nil {
 			return fmt.Errorf("encode resource checkpoint: %w", err)
 		}
-		_, err = tx.Exec(ctx, `
-			UPDATE resource_projection_checkpoints
-			SET revision = revision + 1, active_generation = $2, progress = $3
-			WHERE origin = $1`, current.Origin, current.Active, progress)
+		resourceProjectionCheckpoints2 := table.ResourceProjectionCheckpoints.FromSchema("")
+		stmt2 := resourceProjectionCheckpoints2.UPDATE(
+			resourceProjectionCheckpoints2.Revision,
+			resourceProjectionCheckpoints2.ActiveGeneration,
+			resourceProjectionCheckpoints2.Progress,
+		).
+			SET(resourceProjectionCheckpoints2.Revision.ADD(pg.RawInt("1")), db.Param(current.Active), db.Param(progress)).
+			WHERE(resourceProjectionCheckpoints2.Origin.EQ(pg.StringExp(db.Param(current.Origin))))
+		_, err = db.ExecStmt(ctx, tx, stmt2)
 
 		return err
 	})
@@ -152,26 +176,6 @@ func (s *Store) snapshotPage(ctx context.Context, expected checkpoint, page Snap
 	})
 }
 
-const writeResourceSQL = `
-	WITH updated AS (
-		INSERT INTO resource_projection_items (origin, generation, resource_id, version, revision_id, metadata)
-		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6::jsonb)
-		ON CONFLICT (origin, generation, resource_id) DO UPDATE SET
-		    version = EXCLUDED.version, revision_id = EXCLUDED.revision_id, metadata = EXCLUDED.metadata
-		WHERE resource_projection_items.version < EXCLUDED.version
-		RETURNING resource_id, (metadata->>'EstimatedMinutes')::integer AS minutes
-	), removed AS (
-		DELETE FROM resource_projection_topics AS t USING updated AS u
-		WHERE t.origin = $1 AND t.generation = $2 AND t.resource_id = u.resource_id
-		    AND NOT (t.topic_id = ANY($7::uuid[]))
-	)
-	INSERT INTO resource_projection_topics (origin, generation, resource_id, topic_id, weight, diagnostic_minutes)
-	SELECT $1, $2, u.resource_id, t.id, t.weight,
-	       CASE WHEN $1 = 'tasks' AND u.minutes BETWEEN 1 AND 20 THEN u.minutes END
-	FROM updated AS u CROSS JOIN unnest($7::uuid[], $8::integer[]) AS t(id, weight)
-	ON CONFLICT (origin, generation, resource_id, topic_id) DO UPDATE
-	SET weight = EXCLUDED.weight, diagnostic_minutes = EXCLUDED.diagnostic_minutes`
-
 func queueRecords(batch *pgx.Batch, origin Origin, generation int64, records map[string]Record) error {
 	for _, record := range records {
 		var revision string
@@ -188,7 +192,108 @@ func queueRecords(batch *pgx.Batch, origin Origin, generation int64, records map
 				ids, weights = append(ids, topic.ID), append(weights, topic.Weight)
 			}
 		}
-		batch.Queue(writeResourceSQL, origin, generation, record.ID, record.Version, revision, payload, ids, weights)
+		resourceProjectionItems := table.ResourceProjectionItems.FromSchema("")
+		updated := pg.CTE("updated").
+			AS(
+				resourceProjectionItems.INSERT(
+					resourceProjectionItems.Origin,
+					resourceProjectionItems.Generation,
+					resourceProjectionItems.ResourceID,
+					resourceProjectionItems.Version,
+					resourceProjectionItems.RevisionID,
+					resourceProjectionItems.Metadata,
+				).
+					VALUES(
+						origin,
+						generation,
+						record.ID,
+						record.Version,
+						pg.CAST(pg.NULLIF(db.Param(revision), pg.RawString("''"))).AS_UUID(),
+						pg.StringExp(pg.CAST(db.Param(payload)).AS("jsonb")),
+					).
+					ON_CONFLICT(resourceProjectionItems.Origin, resourceProjectionItems.Generation, resourceProjectionItems.ResourceID).
+					DO_UPDATE(
+						pg.SET(
+							resourceProjectionItems.Version.SET(resourceProjectionItems.EXCLUDED.Version),
+							resourceProjectionItems.RevisionID.SET(resourceProjectionItems.EXCLUDED.RevisionID),
+							resourceProjectionItems.Metadata.SET(resourceProjectionItems.EXCLUDED.Metadata),
+						).
+							WHERE(resourceProjectionItems.Version.LT(resourceProjectionItems.EXCLUDED.Version)),
+					).
+					RETURNING(
+						resourceProjectionItems.ResourceID.AS("resource_id"),
+						pg.CAST(pg.StringExp(pg.BinaryOperator(resourceProjectionItems.Metadata, pg.RawString("'EstimatedMinutes'"), "->>"))).
+							AS_INTEGER().
+							AS("minutes"),
+					),
+			)
+		resourceProjectionTopics := table.ResourceProjectionTopics.FromSchema("").AS("t")
+		u := updated.ALIAS("u")
+		removed := pg.CTE("removed").
+			AS(
+				resourceProjectionTopics.DELETE().
+					USING(u).
+					WHERE(
+						pg.AND(
+							resourceProjectionTopics.Origin.EQ(pg.StringExp(db.Param(origin))),
+							resourceProjectionTopics.Generation.EQ(pg.IntExp(db.Param(generation))),
+							resourceProjectionTopics.ResourceID.EQ(pg.StringColumn("resource_id").From(u)),
+							pg.NOT(
+								resourceProjectionTopics.TopicID.EQ(pg.ANY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(ids)).AS("uuid[]")))),
+							),
+						),
+					),
+			)
+		resourceProjectionTopics2 := table.ResourceProjectionTopics.FromSchema("")
+		u2 := updated.ALIAS("u")
+		t := pg.LATERAL(
+			pg.SELECT(
+				pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(ids)).AS("uuid[]"))).AS("id"),
+				pg.Func("unnest", pg.CAST(db.Param(weights)).AS_INTEGER_ARRAY()).AS("weight"),
+			),
+		).
+			AS("t")
+		stmt := pg.WITH(updated, removed)(
+			resourceProjectionTopics2.INSERT(
+				resourceProjectionTopics2.Origin,
+				resourceProjectionTopics2.Generation,
+				resourceProjectionTopics2.ResourceID,
+				resourceProjectionTopics2.TopicID,
+				resourceProjectionTopics2.Weight,
+				resourceProjectionTopics2.DiagnosticMinutes,
+			).
+				QUERY(
+					pg.SELECT(
+						db.Param(origin),
+						db.Param(generation),
+						pg.StringColumn("resource_id").From(u2),
+						pg.StringColumn("id").From(t),
+						pg.IntegerColumn("weight").From(t),
+						pg.CASE().
+							WHEN(
+								pg.AND(
+									pg.StringExp(db.Param(origin)).EQ(pg.RawString("'tasks'")),
+									pg.IntegerColumn("minutes").From(u2).BETWEEN(pg.RawInt("1"), pg.RawInt("20")),
+								),
+							).
+							THEN(pg.IntegerColumn("minutes").From(u2)),
+					).
+						FROM(u2.CROSS_JOIN(t)),
+				).
+				ON_CONFLICT(
+					resourceProjectionTopics2.Origin,
+					resourceProjectionTopics2.Generation,
+					resourceProjectionTopics2.ResourceID,
+					resourceProjectionTopics2.TopicID,
+				).
+				DO_UPDATE(
+					pg.SET(
+						resourceProjectionTopics2.Weight.SET(resourceProjectionTopics2.EXCLUDED.Weight),
+						resourceProjectionTopics2.DiagnosticMinutes.SET(resourceProjectionTopics2.EXCLUDED.DiagnosticMinutes),
+					),
+				),
+		)
+		db.Queue(batch, stmt)
 	}
 
 	return nil
@@ -208,33 +313,82 @@ func sendResourceBatch(ctx context.Context, tx pgx.Tx, batch *pgx.Batch) error {
 func (s *Store) prune(ctx context.Context, origin Origin) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var generation int64
-		err := tx.QueryRow(ctx, `
-			SELECT generation FROM resource_projection_retired WHERE origin = $1
-			ORDER BY generation LIMIT 1 FOR UPDATE SKIP LOCKED`, origin).Scan(&generation)
+		resourceProjectionRetired := table.ResourceProjectionRetired.FromSchema("")
+		stmt := pg.SELECT(resourceProjectionRetired.Generation).
+			FROM(resourceProjectionRetired).
+			WHERE(resourceProjectionRetired.Origin.EQ(pg.StringExp(db.Param(origin)))).
+			ORDER_BY(resourceProjectionRetired.Generation.ASC()).
+			LIMIT(1).
+			FOR(pg.UPDATE().SKIP_LOCKED())
+		err := db.QueryRow(ctx, tx, stmt).Scan(&generation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("load retired resource generation: %w", err)
 		}
-		items, err := tx.Exec(ctx, `
-			DELETE FROM resource_projection_items
-			WHERE origin = $1 AND generation = $2 AND resource_id IN (
-			    SELECT resource_id FROM resource_projection_items WHERE origin = $1 AND generation = $2
-			    ORDER BY resource_id LIMIT $3)`, origin, generation, pruneLimit)
+		resourceProjectionItems := table.ResourceProjectionItems.FromSchema("")
+		resourceProjectionItems2 := table.ResourceProjectionItems.FromSchema("")
+		stmt2 := resourceProjectionItems.DELETE().
+			WHERE(
+				pg.AND(
+					resourceProjectionItems.Origin.EQ(pg.StringExp(db.Param(origin))),
+					resourceProjectionItems.Generation.EQ(pg.IntExp(db.Param(generation))),
+					resourceProjectionItems.ResourceID.IN(
+						pg.SELECT(resourceProjectionItems2.ResourceID).
+							FROM(resourceProjectionItems2).
+							WHERE(
+								pg.AND(
+									resourceProjectionItems2.Origin.EQ(pg.StringExp(db.Param(origin))),
+									resourceProjectionItems2.Generation.EQ(pg.IntExp(db.Param(generation))),
+								),
+							).
+							ORDER_BY(resourceProjectionItems2.ResourceID.ASC()).
+							FETCH_FIRST(pg.IntExp(db.Param(pruneLimit))).
+							ROWS_ONLY(),
+					),
+				),
+			)
+		items, err := db.ExecStmt(ctx, tx, stmt2)
 		if err != nil {
 			return fmt.Errorf("prune retired resources: %w", err)
 		}
-		inbox, err := tx.Exec(ctx, `
-			DELETE FROM resource_projection_inbox
-			WHERE origin = $1 AND generation = $2 AND event_id IN (
-			    SELECT event_id FROM resource_projection_inbox WHERE origin = $1 AND generation = $2
-			    ORDER BY event_id LIMIT $3)`, origin, generation, pruneLimit)
+		resourceProjectionInbox := table.ResourceProjectionInbox.FromSchema("")
+		resourceProjectionInbox2 := table.ResourceProjectionInbox.FromSchema("")
+		stmt3 := resourceProjectionInbox.DELETE().
+			WHERE(
+				pg.AND(
+					resourceProjectionInbox.Origin.EQ(pg.StringExp(db.Param(origin))),
+					resourceProjectionInbox.Generation.EQ(pg.IntExp(db.Param(generation))),
+					resourceProjectionInbox.EventID.IN(
+						pg.SELECT(resourceProjectionInbox2.EventID).
+							FROM(resourceProjectionInbox2).
+							WHERE(
+								pg.AND(
+									resourceProjectionInbox2.Origin.EQ(pg.StringExp(db.Param(origin))),
+									resourceProjectionInbox2.Generation.EQ(pg.IntExp(db.Param(generation))),
+								),
+							).
+							ORDER_BY(resourceProjectionInbox2.EventID.ASC()).
+							FETCH_FIRST(pg.IntExp(db.Param(pruneLimit))).
+							ROWS_ONLY(),
+					),
+				),
+			)
+		inbox, err := db.ExecStmt(ctx, tx, stmt3)
 		if err != nil {
 			return fmt.Errorf("prune retired resource events: %w", err)
 		}
 		if items.RowsAffected() < pruneLimit && inbox.RowsAffected() < pruneLimit {
-			_, err = tx.Exec(ctx, "DELETE FROM resource_projection_retired WHERE origin = $1 AND generation = $2", origin, generation)
+			resourceProjectionRetired2 := table.ResourceProjectionRetired.FromSchema("")
+			stmt4 := resourceProjectionRetired2.DELETE().
+				WHERE(
+					pg.AND(
+						resourceProjectionRetired2.Origin.EQ(pg.StringExp(db.Param(origin))),
+						resourceProjectionRetired2.Generation.EQ(pg.IntExp(db.Param(generation))),
+					),
+				)
+			_, err = db.ExecStmt(ctx, tx, stmt4)
 		}
 
 		return err
@@ -245,7 +399,9 @@ func retireGeneration(ctx context.Context, tx pgx.Tx, origin Origin, generation 
 	if generation == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO resource_projection_retired (origin, generation) VALUES ($1, $2)", origin, generation)
+	resourceProjectionRetired := table.ResourceProjectionRetired.FromSchema("")
+	stmt := resourceProjectionRetired.INSERT(resourceProjectionRetired.Origin, resourceProjectionRetired.Generation).VALUES(origin, generation)
+	_, err := db.ExecStmt(ctx, tx, stmt)
 	if err != nil {
 		return fmt.Errorf("retire resource generation: %w", err)
 	}
