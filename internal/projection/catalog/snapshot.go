@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
 )
 
 func (s *Store) ApplySnapshot(ctx context.Context, expected State, page SnapshotPage) (bool, error) {
@@ -64,11 +65,11 @@ func insertSnapshotPage(ctx context.Context, tx pgx.Tx, generation, watermark in
 		if err := row.Record.validate(); err != nil {
 			return err
 		}
-		query, args, err := recordQuery(generation, row, false)
+		record, err := recordStatement(generation, row, false)
 		if err != nil {
 			return err
 		}
-		batch.Queue(query, args...)
+		db.Queue(batch, record)
 	}
 	results := tx.SendBatch(ctx, batch)
 	defer func() { _ = results.Close() }()

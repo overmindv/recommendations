@@ -5,33 +5,15 @@ import (
 	"errors"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 	"github.com/overmindv/recommendations/internal/ranking"
 )
 
 var ErrStudyScopeLimit = errors.New("study scope exceeds supported topic count")
-
-const studyScopeSQL = `
-	WITH RECURSIVE reachable(id) AS (
-	    SELECT target FROM unnest($1::uuid[]) AS wanted(target)
-	    UNION
-	    SELECT pre.prerequisite_id
-	    FROM reachable AS r
-	    CROSS JOIN LATERAL (
-	        SELECT e.prerequisite_id FROM catalog_projected_prerequisites AS e
-	        WHERE e.generation=$2 AND e.topic_id=r.id AND NOT e.tombstone
-	        ORDER BY e.prerequisite_id LIMIT $3
-	    ) AS pre
-	), bounded AS MATERIALIZED (
-	    SELECT id FROM reachable LIMIT $3
-	)
-	SELECT b.id::text,COALESCE(NOT t.tombstone AND t.metadata->>'status'='active',false),
-	       ARRAY(SELECT e.prerequisite_id FROM catalog_projected_prerequisites AS e
-	             WHERE e.generation=$2 AND e.topic_id=b.id AND NOT e.tombstone
-	             ORDER BY e.prerequisite_id LIMIT $3)
-	FROM bounded AS b LEFT JOIN catalog_projected_topics AS t ON t.generation=$2 AND t.topic_id=b.id
-	ORDER BY b.id`
 
 func ReadStudyScope(ctx context.Context, tx pgx.Tx, targets []string) (map[string]ranking.Topic, []string, error) {
 	if len(targets) < 1 || len(targets) > 16 {
@@ -43,13 +25,94 @@ func ReadStudyScope(ctx context.Context, tx pgx.Tx, targets []string) (map[strin
 		}
 	}
 	var generation int64
-	if err := tx.QueryRow(ctx, "SELECT active_generation FROM catalog_projection_state WHERE singleton").Scan(&generation); err != nil {
+	catalogProjectionState := table.CatalogProjectionState.FromSchema("")
+	stmt := pg.SELECT(catalogProjectionState.ActiveGeneration).FROM(catalogProjectionState).WHERE(catalogProjectionState.Singleton)
+	if err := db.QueryRow(ctx, tx, stmt).Scan(&generation); err != nil {
 		return nil, nil, fmt.Errorf("read active catalog generation: %w", err)
 	}
 	if generation == 0 {
 		return nil, nil, ErrNotReady
 	}
-	rows, err := tx.Query(ctx, studyScopeSQL, targets, generation, ranking.MaxTopics+1)
+	reachable := pg.CTE("reachable", pg.StringColumn("id"))
+	wanted := pg.LATERAL(
+		pg.SELECT(pg.Func("unnest", pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(targets)).AS("uuid[]"))).AS("target")),
+	).
+		AS("wanted")
+	r := reachable.ALIAS("r")
+	catalogProjectedPrerequisites := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+	pre := pg.LATERAL(
+		pg.SELECT(catalogProjectedPrerequisites.PrerequisiteID.AS("prerequisite_id")).
+			FROM(catalogProjectedPrerequisites).
+			WHERE(
+				pg.AND(
+					catalogProjectedPrerequisites.Generation.EQ(pg.IntExp(db.Param(generation))),
+					catalogProjectedPrerequisites.TopicID.EQ(pg.StringColumn("id").From(r)),
+					pg.NOT(catalogProjectedPrerequisites.Tombstone),
+				),
+			).
+			ORDER_BY(catalogProjectedPrerequisites.PrerequisiteID.ASC()).
+			FETCH_FIRST(pg.IntExp(db.Param(ranking.MaxTopics + 1))).
+			ROWS_ONLY(),
+	).
+		AS("pre")
+	reachable.AS(
+		pg.UNION(
+			pg.SELECT(pg.StringColumn("target").From(wanted).AS("target")).FROM(wanted),
+			pg.SELECT(pg.StringColumn("prerequisite_id").From(pre).AS("prerequisite_id")).FROM(r.CROSS_JOIN(pre)),
+		),
+	)
+	bounded := pg.CTE("bounded").
+		AS(
+			pg.SELECT(pg.StringColumn("id").From(reachable).AS("id")).
+				FROM(reachable).
+				FETCH_FIRST(pg.IntExp(db.Param(ranking.MaxTopics + 1))).
+				ROWS_ONLY(),
+		)
+	b := bounded.ALIAS("b")
+	catalogProjectedTopics := table.CatalogProjectedTopics.FromSchema("").AS("t")
+	catalogProjectedPrerequisites2 := table.CatalogProjectedPrerequisites.FromSchema("").AS("e")
+	stmt2 := db.Materialized(
+		pg.WITH_RECURSIVE(reachable, bounded)(
+			pg.SELECT(
+				pg.CAST(pg.StringColumn("id").From(b)).AS_TEXT(),
+				pg.COALESCE(
+					pg.AND(
+						pg.NOT(catalogProjectedTopics.Tombstone),
+						pg.StringExp(pg.BinaryOperator(catalogProjectedTopics.Metadata, pg.RawString("'status'"), "->>")).
+							EQ(pg.RawString("'active'")),
+					),
+					pg.RawBool("FALSE"),
+				),
+				pg.CustomExpression(
+					pg.Token("ARRAY"),
+					pg.SELECT(catalogProjectedPrerequisites2.PrerequisiteID).
+						FROM(catalogProjectedPrerequisites2).
+						WHERE(
+							pg.AND(
+								catalogProjectedPrerequisites2.Generation.EQ(pg.IntExp(db.Param(generation))),
+								catalogProjectedPrerequisites2.TopicID.EQ(pg.StringColumn("id").From(b)),
+								pg.NOT(catalogProjectedPrerequisites2.Tombstone),
+							),
+						).
+						ORDER_BY(catalogProjectedPrerequisites2.PrerequisiteID.ASC()).
+						FETCH_FIRST(pg.IntExp(db.Param(ranking.MaxTopics+1))).
+						ROWS_ONLY(),
+				),
+			).
+				FROM(
+					b.LEFT_JOIN(
+						catalogProjectedTopics,
+						pg.AND(
+							catalogProjectedTopics.Generation.EQ(pg.IntExp(db.Param(generation))),
+							catalogProjectedTopics.TopicID.EQ(pg.StringColumn("id").From(b)),
+						),
+					),
+				).
+				ORDER_BY(pg.StringColumn("id").From(b).ASC()),
+		),
+		"bounded",
+	)
+	rows, err := db.QueryRows(ctx, tx, stmt2)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read study scope: %w", err)
 	}
