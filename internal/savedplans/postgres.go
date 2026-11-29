@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 type Store interface {
@@ -33,15 +36,40 @@ func scan(row pgx.Row) (Plan, error) {
 	return p, err
 }
 
-const columns = "id, owner_id, document, is_public, revision"
-
 func (p *Postgres) Get(ctx context.Context, id, actor string) (Plan, error) {
-	plan, err := scan(p.Pool.QueryRow(ctx, "SELECT "+columns+" FROM saved_learning_plans WHERE id=$1 AND (owner_id::text=$2 OR is_public)", id, actor))
+	savedLearningPlans := table.SavedLearningPlans.FromSchema("")
+	stmt := pg.SELECT(
+		savedLearningPlans.ID,
+		savedLearningPlans.OwnerID,
+		savedLearningPlans.Document,
+		savedLearningPlans.IsPublic,
+		savedLearningPlans.Revision,
+	).
+		FROM(savedLearningPlans).
+		WHERE(
+			pg.AND(
+				savedLearningPlans.ID.EQ(pg.StringExp(db.Param(id))),
+				pg.OR(pg.CAST(savedLearningPlans.OwnerID).AS_TEXT().EQ(pg.StringExp(db.Param(actor))), savedLearningPlans.IsPublic),
+			),
+		)
+	plan, err := scan(db.QueryRow(ctx, p.Pool, stmt))
 
 	return Expose(plan, actor), err
 }
 func (p *Postgres) List(ctx context.Context, actor string) ([]Plan, error) {
-	rows, err := p.Pool.Query(ctx, "SELECT "+columns+" FROM saved_learning_plans WHERE owner_id::text=$1 ORDER BY updated_at DESC LIMIT 50", actor)
+	savedLearningPlans := table.SavedLearningPlans.FromSchema("")
+	stmt := pg.SELECT(
+		savedLearningPlans.ID,
+		savedLearningPlans.OwnerID,
+		savedLearningPlans.Document,
+		savedLearningPlans.IsPublic,
+		savedLearningPlans.Revision,
+	).
+		FROM(savedLearningPlans).
+		WHERE(pg.CAST(savedLearningPlans.OwnerID).AS_TEXT().EQ(pg.StringExp(db.Param(actor)))).
+		ORDER_BY(savedLearningPlans.UpdatedAt.DESC()).
+		LIMIT(50)
+	rows, err := db.QueryRows(ctx, p.Pool, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -82,10 +110,21 @@ func (p *Postgres) Create(ctx context.Context, actor string, in Input) (Plan, er
 }
 func create(ctx context.Context, tx pgx.Tx, actor string, in Input) (Plan, error) {
 	// Лимит проверяется под общим для владельца lock, включая повторные запросы.
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", actor); err != nil {
+	stmt := pg.SELECT(pg.Func("pg_advisory_xact_lock", pg.Func("hashtextextended", db.Param(actor), pg.RawInt("0"))))
+	if _, err := db.ExecStmt(ctx, tx, stmt); err != nil {
 		return Plan{}, err
 	}
-	existing, err := scan(tx.QueryRow(ctx, "SELECT "+columns+" FROM saved_learning_plans WHERE id=$1", in.ID))
+	savedLearningPlans := table.SavedLearningPlans.FromSchema("")
+	stmt2 := pg.SELECT(
+		savedLearningPlans.ID,
+		savedLearningPlans.OwnerID,
+		savedLearningPlans.Document,
+		savedLearningPlans.IsPublic,
+		savedLearningPlans.Revision,
+	).
+		FROM(savedLearningPlans).
+		WHERE(savedLearningPlans.ID.EQ(pg.StringExp(db.Param(in.ID))))
+	existing, err := scan(db.QueryRow(ctx, tx, stmt2))
 	if err == nil {
 		if existing.Owner != actor {
 			return Plan{}, ErrNotFound
@@ -97,14 +136,26 @@ func create(ctx context.Context, tx pgx.Tx, actor string, in Input) (Plan, error
 		return Plan{}, err
 	}
 	var count int
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM saved_learning_plans WHERE owner_id=$1", actor).Scan(&count); err != nil {
+	savedLearningPlans2 := table.SavedLearningPlans.FromSchema("")
+	stmt3 := pg.SELECT(pg.COUNT(pg.STAR)).FROM(savedLearningPlans2).WHERE(savedLearningPlans2.OwnerID.EQ(pg.StringExp(db.Param(actor))))
+	if err = db.QueryRow(ctx, tx, stmt3).Scan(&count); err != nil {
 		return Plan{}, err
 	}
 	if count >= 50 {
 		return Plan{}, ErrLimit
 	}
 	raw, _ := json.Marshal(in.Document)
-	plan, err := scan(tx.QueryRow(ctx, "INSERT INTO saved_learning_plans(id,owner_id,document) VALUES($1,$2,$3) RETURNING "+columns, in.ID, actor, raw))
+	savedLearningPlans3 := table.SavedLearningPlans.FromSchema("")
+	stmt4 := savedLearningPlans3.INSERT(savedLearningPlans3.ID, savedLearningPlans3.OwnerID, savedLearningPlans3.Document).
+		VALUES(in.ID, actor, raw).
+		RETURNING(
+			savedLearningPlans3.ID,
+			savedLearningPlans3.OwnerID,
+			savedLearningPlans3.Document,
+			savedLearningPlans3.IsPublic,
+			savedLearningPlans3.Revision,
+		)
+	plan, err := scan(db.QueryRow(ctx, tx, stmt4))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -117,7 +168,23 @@ func (p *Postgres) Change(ctx context.Context, id, actor, op string, in Input) (
 		return Plan{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	plan, err := scan(tx.QueryRow(ctx, "SELECT "+columns+" FROM saved_learning_plans WHERE id=$1 AND owner_id::text=$2 FOR UPDATE", id, actor))
+	savedLearningPlans := table.SavedLearningPlans.FromSchema("")
+	stmt := pg.SELECT(
+		savedLearningPlans.ID,
+		savedLearningPlans.OwnerID,
+		savedLearningPlans.Document,
+		savedLearningPlans.IsPublic,
+		savedLearningPlans.Revision,
+	).
+		FROM(savedLearningPlans).
+		WHERE(
+			pg.AND(
+				savedLearningPlans.ID.EQ(pg.StringExp(db.Param(id))),
+				pg.CAST(savedLearningPlans.OwnerID).AS_TEXT().EQ(pg.StringExp(db.Param(actor))),
+			),
+		).
+		FOR(pg.UPDATE())
+	plan, err := scan(db.QueryRow(ctx, tx, stmt))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -168,7 +235,28 @@ func (p *Postgres) Change(ctx context.Context, id, actor, op string, in Input) (
 		return Plan{}, ErrInvalid
 	}
 	raw, _ := json.Marshal(plan.Document)
-	plan, err = scan(tx.QueryRow(ctx, "UPDATE saved_learning_plans SET document=$3,is_public=$4,revision=revision+1,updated_at=now() WHERE id=$1 AND revision=$2 RETURNING "+columns, id, in.Revision, raw, plan.Public))
+	savedLearningPlans2 := table.SavedLearningPlans.FromSchema("")
+	stmt2 := savedLearningPlans2.UPDATE(
+		savedLearningPlans2.Document,
+		savedLearningPlans2.IsPublic,
+		savedLearningPlans2.Revision,
+		savedLearningPlans2.UpdatedAt,
+	).
+		SET(db.Param(raw), db.Param(plan.Public), savedLearningPlans2.Revision.ADD(pg.RawInt("1")), pg.NOW()).
+		WHERE(
+			pg.AND(
+				savedLearningPlans2.ID.EQ(pg.StringExp(db.Param(id))),
+				savedLearningPlans2.Revision.EQ(pg.IntExp(db.Param(in.Revision))),
+			),
+		).
+		RETURNING(
+			savedLearningPlans2.ID,
+			savedLearningPlans2.OwnerID,
+			savedLearningPlans2.Document,
+			savedLearningPlans2.IsPublic,
+			savedLearningPlans2.Revision,
+		)
+	plan, err = scan(db.QueryRow(ctx, tx, stmt2))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -185,7 +273,23 @@ func (p *Postgres) Clone(ctx context.Context, id, actor, newID string) (Plan, er
 		return Plan{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	source, err := scan(tx.QueryRow(ctx, "SELECT "+columns+" FROM saved_learning_plans WHERE id=$1 AND (owner_id::text=$2 OR is_public) FOR SHARE", id, actor))
+	savedLearningPlans := table.SavedLearningPlans.FromSchema("")
+	stmt := pg.SELECT(
+		savedLearningPlans.ID,
+		savedLearningPlans.OwnerID,
+		savedLearningPlans.Document,
+		savedLearningPlans.IsPublic,
+		savedLearningPlans.Revision,
+	).
+		FROM(savedLearningPlans).
+		WHERE(
+			pg.AND(
+				savedLearningPlans.ID.EQ(pg.StringExp(db.Param(id))),
+				pg.OR(pg.CAST(savedLearningPlans.OwnerID).AS_TEXT().EQ(pg.StringExp(db.Param(actor))), savedLearningPlans.IsPublic),
+			),
+		).
+		FOR(pg.SHARE())
+	source, err := scan(db.QueryRow(ctx, tx, stmt))
 	if err != nil {
 		return Plan{}, err
 	}

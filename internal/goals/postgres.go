@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
 type Postgres struct{ pool *pgxpool.Pool }
@@ -17,7 +20,17 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 func (p *Postgres) Get(ctx context.Context, userID string) (Goal, error) {
 	var goal Goal
 	var raw []byte
-	err := p.pool.QueryRow(ctx, `SELECT topic_ids, minutes, session_count, revision, updated_at FROM practice_goals WHERE user_id = $1`, userID).
+	practiceGoals := table.PracticeGoals.FromSchema("")
+	stmt := pg.SELECT(
+		practiceGoals.TopicIds,
+		practiceGoals.Minutes,
+		practiceGoals.SessionCount,
+		practiceGoals.Revision,
+		practiceGoals.UpdatedAt,
+	).
+		FROM(practiceGoals).
+		WHERE(practiceGoals.UserID.EQ(pg.StringExp(db.Param(userID))))
+	err := db.QueryRow(ctx, p.pool, stmt).
 		Scan(&raw, &goal.Minutes, &goal.SessionCount, &goal.Revision, &goal.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Goal{}, ErrNotFound
@@ -41,12 +54,27 @@ func (p *Postgres) Save(ctx context.Context, userID string, input Input) (Goal, 
 		return Goal{}, fmt.Errorf("encode practice goal: %w", err)
 	}
 	var goal Goal
-	err = p.pool.QueryRow(ctx, `
-		INSERT INTO practice_goals (user_id, topic_ids, minutes, session_count)
-		VALUES ($1, $2::jsonb, $3, $4)
-		ON CONFLICT (user_id) DO UPDATE SET topic_ids = EXCLUDED.topic_ids, minutes = EXCLUDED.minutes,
-			session_count = EXCLUDED.session_count, revision = practice_goals.revision + 1, updated_at = now()
-		RETURNING topic_ids, minutes, session_count, revision, updated_at`, userID, raw, input.Minutes, max(1, input.SessionCount)).
+	practiceGoals := table.PracticeGoals.FromSchema("")
+	stmt := practiceGoals.INSERT(practiceGoals.UserID, practiceGoals.TopicIds, practiceGoals.Minutes, practiceGoals.SessionCount).
+		VALUES(userID, pg.StringExp(pg.CAST(db.Param(raw)).AS("jsonb")), input.Minutes, max(1, input.SessionCount)).
+		ON_CONFLICT(practiceGoals.UserID).
+		DO_UPDATE(
+			pg.SET(
+				practiceGoals.TopicIds.SET(practiceGoals.EXCLUDED.TopicIds),
+				practiceGoals.Minutes.SET(practiceGoals.EXCLUDED.Minutes),
+				practiceGoals.SessionCount.SET(practiceGoals.EXCLUDED.SessionCount),
+				practiceGoals.Revision.SET(practiceGoals.Revision.ADD(pg.RawInt("1"))),
+				practiceGoals.UpdatedAt.SET(pg.NOW()),
+			),
+		).
+		RETURNING(
+			practiceGoals.TopicIds,
+			practiceGoals.Minutes,
+			practiceGoals.SessionCount,
+			practiceGoals.Revision,
+			practiceGoals.UpdatedAt,
+		)
+	err = db.QueryRow(ctx, p.pool, stmt).
 		Scan(&raw, &goal.Minutes, &goal.SessionCount, &goal.Revision, &goal.UpdatedAt)
 	if err != nil {
 		return Goal{}, fmt.Errorf("save practice goal: %w", err)
@@ -59,7 +87,9 @@ func (p *Postgres) Save(ctx context.Context, userID string, input Input) (Goal, 
 }
 
 func (p *Postgres) Delete(ctx context.Context, userID string) error {
-	if _, err := p.pool.Exec(ctx, `DELETE FROM practice_goals WHERE user_id = $1`, userID); err != nil {
+	practiceGoals := table.PracticeGoals.FromSchema("")
+	stmt := practiceGoals.DELETE().WHERE(practiceGoals.UserID.EQ(pg.StringExp(db.Param(userID))))
+	if _, err := db.ExecStmt(ctx, p.pool, stmt); err != nil {
 		return fmt.Errorf("delete practice goal: %w", err)
 	}
 

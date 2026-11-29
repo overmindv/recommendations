@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/internal/planner"
 )
 
@@ -54,13 +57,6 @@ type queryer interface {
 
 type scanner interface{ Scan(...any) error }
 
-const availabilityColumns = "user_id::text, weekly_minutes, timezone, version, updated_at"
-
-const goalColumns = `g.id::text, g.user_id::text, g.title, g.template_version, g.target_topics::text[],
-	g.deadline, g.weekly_minutes, g.active, g.preferences, a.timezone, g.version, g.created_at, g.updated_at`
-
-const goalRows = ` FROM learner_goals g JOIN learner_availability a ON a.user_id = g.user_id`
-
 func scanAvailability(row scanner) (Availability, error) {
 	var result Availability
 	err := row.Scan(&result.UserID, &result.WeeklyMinutes, &result.Timezone, &result.Version, &result.UpdatedAt)
@@ -102,14 +98,47 @@ func (p *Postgres) GetAvailability(ctx context.Context, actor string) (Availabil
 }
 
 func readAvailability(ctx context.Context, q queryer, actor string) (Availability, error) {
-	return scanAvailability(q.QueryRow(ctx, "SELECT "+availabilityColumns+" FROM learner_availability WHERE user_id = $1", actor))
+	learnerAvailability := table.LearnerAvailability.FromSchema("")
+	stmt := pg.SELECT(
+		pg.CAST(learnerAvailability.UserID).AS_TEXT(),
+		learnerAvailability.WeeklyMinutes,
+		learnerAvailability.Timezone,
+		learnerAvailability.Version,
+		learnerAvailability.UpdatedAt,
+	).
+		FROM(learnerAvailability).
+		WHERE(learnerAvailability.UserID.EQ(pg.StringExp(db.Param(actor))))
+
+	return scanAvailability(db.QueryRow(ctx, q, stmt))
 }
 
 func (p *Postgres) List(ctx context.Context, actor string) ([]Goal, error) {
 	if !planner.ValidID(actor) {
 		return nil, ErrInvalid
 	}
-	rows, err := p.pool.Query(ctx, "SELECT "+goalColumns+goalRows+" WHERE g.user_id = $1 ORDER BY g.updated_at DESC, g.id LIMIT $2", actor, MaxGoals)
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	learnerAvailability := table.LearnerAvailability.FromSchema("").AS("a")
+	stmt := pg.SELECT(
+		pg.CAST(learnerGoals.ID).AS_TEXT(),
+		pg.CAST(learnerGoals.UserID).AS_TEXT(),
+		learnerGoals.Title,
+		learnerGoals.TemplateVersion,
+		pg.CAST(learnerGoals.TargetTopics).AS_TEXT_ARRAY(),
+		learnerGoals.Deadline,
+		learnerGoals.WeeklyMinutes,
+		learnerGoals.Active,
+		learnerGoals.Preferences,
+		learnerAvailability.Timezone,
+		learnerGoals.Version,
+		learnerGoals.CreatedAt,
+		learnerGoals.UpdatedAt,
+	).
+		FROM(learnerGoals.INNER_JOIN(learnerAvailability, learnerAvailability.UserID.EQ(learnerGoals.UserID))).
+		WHERE(learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor)))).
+		ORDER_BY(learnerGoals.UpdatedAt.DESC(), learnerGoals.ID.ASC()).
+		FETCH_FIRST(pg.IntExp(db.Param(MaxGoals))).
+		ROWS_ONLY()
+	rows, err := db.QueryRows(ctx, p.pool, stmt)
 	if err != nil {
 		return nil, fmt.Errorf("list learner goals: %w", err)
 	}
@@ -126,7 +155,27 @@ func (p *Postgres) Get(ctx context.Context, actor, id string) (Goal, error) {
 }
 
 func readGoal(ctx context.Context, q queryer, actor, id string) (Goal, error) {
-	return scanGoal(q.QueryRow(ctx, "SELECT "+goalColumns+goalRows+" WHERE g.user_id = $1 AND g.id = $2", actor, id))
+	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
+	learnerAvailability := table.LearnerAvailability.FromSchema("").AS("a")
+	stmt := pg.SELECT(
+		pg.CAST(learnerGoals.ID).AS_TEXT(),
+		pg.CAST(learnerGoals.UserID).AS_TEXT(),
+		learnerGoals.Title,
+		learnerGoals.TemplateVersion,
+		pg.CAST(learnerGoals.TargetTopics).AS_TEXT_ARRAY(),
+		learnerGoals.Deadline,
+		learnerGoals.WeeklyMinutes,
+		learnerGoals.Active,
+		learnerGoals.Preferences,
+		learnerAvailability.Timezone,
+		learnerGoals.Version,
+		learnerGoals.CreatedAt,
+		learnerGoals.UpdatedAt,
+	).
+		FROM(learnerGoals.INNER_JOIN(learnerAvailability, learnerAvailability.UserID.EQ(learnerGoals.UserID))).
+		WHERE(pg.AND(learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))), learnerGoals.ID.EQ(pg.StringExp(db.Param(id)))))
+
+	return scanGoal(db.QueryRow(ctx, q, stmt))
 }
 
 func (p *Postgres) SaveAvailability(ctx context.Context, actor string, write Write, in AvailabilityInput) (Availability, error) {
@@ -139,9 +188,18 @@ func (p *Postgres) SaveAvailability(ctx context.Context, actor string, write Wri
 		existing, err := readAvailability(ctx, tx, actor)
 		switch {
 		case errors.Is(err, ErrNotFound) && write.ExpectedVersion == 0:
-			return scanAvailability(tx.QueryRow(ctx, `
-				INSERT INTO learner_availability (user_id, weekly_minutes, timezone)
-				VALUES ($1, $2, $3) RETURNING `+availabilityColumns, actor, in.WeeklyMinutes, in.Timezone))
+			learnerAvailability := table.LearnerAvailability.FromSchema("")
+			stmt := learnerAvailability.INSERT(learnerAvailability.UserID, learnerAvailability.WeeklyMinutes, learnerAvailability.Timezone).
+				VALUES(actor, in.WeeklyMinutes, in.Timezone).
+				RETURNING(
+					pg.CAST(learnerAvailability.UserID).AS_TEXT(),
+					learnerAvailability.WeeklyMinutes,
+					learnerAvailability.Timezone,
+					learnerAvailability.Version,
+					learnerAvailability.UpdatedAt,
+				)
+
+			return scanAvailability(db.QueryRow(ctx, tx, stmt))
 		case err != nil:
 			return Availability{}, err
 		case existing.Version != write.ExpectedVersion:
@@ -155,11 +213,29 @@ func (p *Postgres) SaveAvailability(ctx context.Context, actor string, write Wri
 			return Availability{}, ErrBudget
 		}
 
-		return scanAvailability(tx.QueryRow(ctx, `
-			UPDATE learner_availability SET weekly_minutes = $2, timezone = $3, version = version + 1,
-			                              updated_at = statement_timestamp()
-			WHERE user_id = $1 AND version = $4 RETURNING `+availabilityColumns,
-			actor, in.WeeklyMinutes, in.Timezone, write.ExpectedVersion))
+		learnerAvailability2 := table.LearnerAvailability.FromSchema("")
+		stmt2 := learnerAvailability2.UPDATE(
+			learnerAvailability2.WeeklyMinutes,
+			learnerAvailability2.Timezone,
+			learnerAvailability2.Version,
+			learnerAvailability2.UpdatedAt,
+		).
+			SET(db.Param(in.WeeklyMinutes), db.Param(in.Timezone), learnerAvailability2.Version.ADD(pg.RawInt("1")), db.StatementTimestamp()).
+			WHERE(
+				pg.AND(
+					learnerAvailability2.UserID.EQ(pg.StringExp(db.Param(actor))),
+					learnerAvailability2.Version.EQ(pg.IntExp(db.Param(write.ExpectedVersion))),
+				),
+			).
+			RETURNING(
+				pg.CAST(learnerAvailability2.UserID).AS_TEXT(),
+				learnerAvailability2.WeeklyMinutes,
+				learnerAvailability2.Timezone,
+				learnerAvailability2.Version,
+				learnerAvailability2.UpdatedAt,
+			)
+
+		return scanAvailability(db.QueryRow(ctx, tx, stmt2))
 	})
 }
 
@@ -196,11 +272,29 @@ func (p *Postgres) Create(ctx context.Context, actor, requestID string, in Input
 			return Goal{}, err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `
-			INSERT INTO learner_goals (user_id, title, template_version, target_topics, deadline, weekly_minutes, active, preferences)
-			VALUES ($1, $2, $3, $4::text[]::uuid[], NULLIF($5::text, '')::date, $6, $7, $8) RETURNING id::text`,
-			actor, normalized.Title, normalized.TemplateVersion, normalized.TargetTopics, normalized.Deadline,
-			normalized.WeeklyMinutes, normalized.Active, raw).Scan(&id)
+		learnerGoals := table.LearnerGoals.FromSchema("")
+		stmt := learnerGoals.INSERT(
+			learnerGoals.UserID,
+			learnerGoals.Title,
+			learnerGoals.TemplateVersion,
+			learnerGoals.TargetTopics,
+			learnerGoals.Deadline,
+			learnerGoals.WeeklyMinutes,
+			learnerGoals.Active,
+			learnerGoals.Preferences,
+		).
+			VALUES(
+				actor,
+				normalized.Title,
+				normalized.TemplateVersion,
+				pg.ArrayExp[pg.StringExpression](pg.CAST(pg.CAST(db.Param(normalized.TargetTopics)).AS_TEXT_ARRAY()).AS("uuid[]")),
+				pg.CAST(pg.NULLIF(pg.CAST(db.Param(normalized.Deadline)).AS_TEXT(), pg.RawString("''"))).AS_DATE(),
+				normalized.WeeklyMinutes,
+				normalized.Active,
+				raw,
+			).
+			RETURNING(pg.CAST(learnerGoals.ID).AS_TEXT())
+		err = db.QueryRow(ctx, tx, stmt).Scan(&id)
 		if err != nil {
 			return Goal{}, err
 		}
@@ -242,13 +336,37 @@ func (p *Postgres) Update(ctx context.Context, actor, id string, write Write, in
 		if err != nil {
 			return Goal{}, err
 		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE learner_goals
-			SET title = $4, template_version = $5, target_topics = $6::text[]::uuid[], deadline = NULLIF($7::text, '')::date,
-			    weekly_minutes = $8, active = $9, preferences = $10, version = version + 1, updated_at = statement_timestamp()
-			WHERE user_id = $1 AND id = $2 AND version = $3`, actor, id, write.ExpectedVersion,
-			normalized.Title, normalized.TemplateVersion, normalized.TargetTopics, normalized.Deadline,
-			normalized.WeeklyMinutes, normalized.Active, raw)
+		learnerGoals := table.LearnerGoals.FromSchema("")
+		stmt := learnerGoals.UPDATE(
+			learnerGoals.Title,
+			learnerGoals.TemplateVersion,
+			learnerGoals.TargetTopics,
+			learnerGoals.Deadline,
+			learnerGoals.WeeklyMinutes,
+			learnerGoals.Active,
+			learnerGoals.Preferences,
+			learnerGoals.Version,
+			learnerGoals.UpdatedAt,
+		).
+			SET(
+				db.Param(normalized.Title),
+				db.Param(normalized.TemplateVersion),
+				pg.ArrayExp[pg.StringExpression](pg.CAST(pg.CAST(db.Param(normalized.TargetTopics)).AS_TEXT_ARRAY()).AS("uuid[]")),
+				pg.CAST(pg.NULLIF(pg.CAST(db.Param(normalized.Deadline)).AS_TEXT(), pg.RawString("''"))).AS_DATE(),
+				db.Param(normalized.WeeklyMinutes),
+				db.Param(normalized.Active),
+				db.Param(raw),
+				learnerGoals.Version.ADD(pg.RawInt("1")),
+				db.StatementTimestamp(),
+			).
+			WHERE(
+				pg.AND(
+					learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))),
+					learnerGoals.ID.EQ(pg.StringExp(db.Param(id))),
+					learnerGoals.Version.EQ(pg.IntExp(db.Param(write.ExpectedVersion))),
+				),
+			)
+		tag, err := db.ExecStmt(ctx, tx, stmt)
 		if err != nil {
 			return Goal{}, err
 		}
@@ -266,8 +384,16 @@ func (p *Postgres) Delete(ctx context.Context, actor, id string, write Write) er
 	}
 	cmd := command{Operation: "delete", GoalID: id, Version: write.ExpectedVersion}
 	_, err := executeWrite(ctx, p, actor, write.RequestID, cmd, nil, func(tx pgx.Tx, _ time.Time) (struct{}, error) {
-		tag, err := tx.Exec(ctx, "DELETE FROM learner_goals WHERE user_id = $1 AND id = $2 AND version = $3",
-			actor, id, write.ExpectedVersion)
+		learnerGoals := table.LearnerGoals.FromSchema("")
+		stmt := learnerGoals.DELETE().
+			WHERE(
+				pg.AND(
+					learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))),
+					learnerGoals.ID.EQ(pg.StringExp(db.Param(id))),
+					learnerGoals.Version.EQ(pg.IntExp(db.Param(write.ExpectedVersion))),
+				),
+			)
+		tag, err := db.ExecStmt(ctx, tx, stmt)
 		if err == nil && tag.RowsAffected() == 0 {
 			_, err = readGoal(ctx, tx, actor, id)
 			if err == nil {
@@ -282,9 +408,17 @@ func (p *Postgres) Delete(ctx context.Context, actor, id string, write Write) er
 }
 
 func allocations(ctx context.Context, tx pgx.Tx, actor string) (count, allocated int, err error) {
-	err = tx.QueryRow(ctx, `
-		SELECT count(*), COALESCE(sum(weekly_minutes) FILTER (WHERE active), 0)
-		FROM learner_goals WHERE user_id = $1`, actor).Scan(&count, &allocated)
+	learnerGoals := table.LearnerGoals.FromSchema("")
+	stmt := pg.SELECT(
+		pg.COUNT(pg.STAR),
+		pg.COALESCE(
+			pg.CustomExpression(pg.SUM(learnerGoals.WeeklyMinutes), pg.Token("FILTER (WHERE"), learnerGoals.Active, pg.Token(")")),
+			pg.RawInt("0"),
+		),
+	).
+		FROM(learnerGoals).
+		WHERE(learnerGoals.UserID.EQ(pg.StringExp(db.Param(actor))))
+	err = db.QueryRow(ctx, tx, stmt).Scan(&count, &allocated)
 
 	return count, allocated, err
 }

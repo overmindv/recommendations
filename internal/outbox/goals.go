@@ -6,8 +6,11 @@ import (
 	"log/slog"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/recommendations/internal/adapter/postgres"
+	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/recommendations/pkg/api/goalcompletion"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -55,26 +58,51 @@ func (p *GoalPublisher) Run(ctx context.Context) error {
 	return nil
 }
 
-const readyGoalEvent = "GREATEST(e.ready_at, COALESCE(e.leased_until, '-infinity'::timestamptz))"
+func claimGoalEvents() pg.Statement {
+	events := table.GoalCompletionOutbox.FromSchema("").AS("e")
+	earlier := table.GoalCompletionOutbox.FromSchema("").AS("earlier")
+	// Литерал -infinity совпадает с выражением индекса готовых событий.
+	never := pg.RawTimestampz("'-infinity'::timestamptz")
+	readyAt := pg.TimestampzExp(pg.GREATEST(events.ReadyAt, pg.COALESCE(events.LeasedUntil, never)))
+	hasEarlier := pg.EXISTS(earlier.SELECT(pg.RawInt("1")).WHERE(pg.AND(
+		earlier.GoalID.EQ(events.GoalID),
+		earlier.CompletionVersion.LT(events.CompletionVersion),
+		earlier.PublishedAt.IS_NULL(),
+	)))
+	ready := pg.CTE("ready").AS(
+		events.SELECT(events.EventID.AS("event_id")).
+			WHERE(pg.AND(events.PublishedAt.IS_NULL(), readyAt.LT_EQ(db.StatementTimestamp()), pg.NOT(hasEarlier))).
+			ORDER_BY(readyAt.ASC(), events.GoalID.ASC()).
+			FETCH_FIRST(pg.Int(int64(goalBatchSize))).ROWS_ONLY().
+			FOR(pg.UPDATE().OF(events).SKIP_LOCKED()),
+	)
+	leased := pg.CTE("leased").
+		AS(
+			events.UPDATE(events.LeaseToken, events.LeasedUntil).
+				SET(pg.StringExp(pg.Func("gen_random_uuid")), pg.BinaryOperator(db.StatementTimestamp(), pg.INTERVAL(30, pg.SECOND), "+")).
+				FROM(ready).
+				WHERE(events.EventID.EQ(pg.StringColumn("event_id").From(ready))).
+				RETURNING(
+					events.EventID.AS("event_id"),
+					events.GoalID.AS("goal_id"),
+					events.LeaseToken.AS("lease_token"),
+					events.Payload.AS("payload"),
+				),
+		)
+
+	return pg.WITH(ready, leased)(
+		pg.SELECT(
+			pg.CAST(pg.StringColumn("event_id").From(leased)).AS_TEXT(),
+			pg.CAST(pg.StringColumn("goal_id").From(leased)).AS_TEXT(),
+			pg.CAST(pg.StringColumn("lease_token").From(leased)).AS_TEXT(),
+			pg.ByteaColumn("payload").From(leased),
+		).
+			FROM(leased),
+	)
+}
 
 func (p *GoalPublisher) claim(ctx context.Context) ([]goalRecord, error) {
-	rows, err := p.pool.Query(ctx, `
-		WITH ready AS (
-		    SELECT e.event_id FROM goal_completion_outbox AS e
-		    WHERE e.published_at IS NULL AND `+readyGoalEvent+`<=statement_timestamp()
-		      AND NOT EXISTS (
-		          SELECT 1 FROM goal_completion_outbox AS earlier
-		          WHERE earlier.goal_id=e.goal_id AND earlier.completion_version<e.completion_version
-		            AND earlier.published_at IS NULL
-		      )
-		    ORDER BY `+readyGoalEvent+`,e.goal_id LIMIT $1 FOR UPDATE OF e SKIP LOCKED
-		), leased AS (
-		    UPDATE goal_completion_outbox AS e
-		    SET lease_token=gen_random_uuid(),leased_until=statement_timestamp()+interval '30 seconds'
-		    FROM ready WHERE e.event_id=ready.event_id
-		    RETURNING e.event_id,e.goal_id,e.lease_token,e.payload
-		)
-		SELECT event_id::text,goal_id::text,lease_token::text,payload FROM leased`, goalBatchSize)
+	rows, err := db.QueryRows(ctx, p.pool, claimGoalEvents())
 	if err != nil {
 		return nil, err
 	}
@@ -109,12 +137,30 @@ func (p *GoalPublisher) Step(ctx context.Context) (bool, error) {
 	for _, receipt := range receipts {
 		event := byMessage[receipt.Record]
 		failed = failed || receipt.Err != nil
-		batch.Queue(`
-			UPDATE goal_completion_outbox
-			SET lease_token=NULL,leased_until=NULL,
-			    published_at=CASE WHEN $3 THEN statement_timestamp() ELSE NULL END,
-			    ready_at=CASE WHEN $3 THEN ready_at ELSE statement_timestamp()+interval '5 seconds' END
-			WHERE event_id=$1 AND lease_token=$2 AND published_at IS NULL`, event.id, event.token, receipt.Err == nil)
+		goalCompletionOutbox := table.GoalCompletionOutbox.FromSchema("")
+		stmt := goalCompletionOutbox.UPDATE(
+			goalCompletionOutbox.LeaseToken,
+			goalCompletionOutbox.LeasedUntil,
+			goalCompletionOutbox.PublishedAt,
+			goalCompletionOutbox.ReadyAt,
+		).
+			SET(
+				pg.NULL,
+				pg.NULL,
+				pg.CASE().WHEN(db.Param(receipt.Err == nil)).THEN(db.StatementTimestamp()).ELSE(pg.NULL),
+				pg.CASE().
+					WHEN(db.Param(receipt.Err == nil)).
+					THEN(goalCompletionOutbox.ReadyAt).
+					ELSE(pg.BinaryOperator(db.StatementTimestamp(), pg.INTERVAL(5, pg.SECOND), "+")),
+			).
+			WHERE(
+				pg.AND(
+					goalCompletionOutbox.EventID.EQ(pg.StringExp(db.Param(event.id))),
+					goalCompletionOutbox.LeaseToken.EQ(pg.StringExp(db.Param(event.token))),
+					goalCompletionOutbox.PublishedAt.IS_NULL(),
+				),
+			)
+		db.Queue(batch, stmt)
 	}
 	finish, finished := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer finished()
