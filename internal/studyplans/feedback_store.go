@@ -173,6 +173,8 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, actor, goal string, source So
 	}
 
 	studyPlanFeedbackState := table.StudyPlanFeedbackState.FromSchema("").AS("s")
+	newBudgetVersion := studyPlanFeedbackState.EXCLUDED.BudgetGoalVersion
+	budgetChanged := newBudgetVersion.GT(pg.RawInt("0"))
 	stmt := studyPlanFeedbackState.INSERT(
 		studyPlanFeedbackState.GoalID,
 		studyPlanFeedbackState.PausedAt,
@@ -206,7 +208,7 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, actor, goal string, source So
 				studyPlanFeedbackState.BudgetFromPlan.SET(
 					pg.IntExp(
 						pg.CASE().
-							WHEN(pg.IntExp(db.Param(budgetVersion)).GT(pg.RawInt("0"))).
+							WHEN(budgetChanged).
 							THEN(studyPlanFeedbackState.EXCLUDED.BudgetFromPlan).
 							ELSE(studyPlanFeedbackState.BudgetFromPlan),
 					),
@@ -214,8 +216,8 @@ func applyFeedback(ctx context.Context, tx pgx.Tx, actor, goal string, source So
 				studyPlanFeedbackState.BudgetGoalVersion.SET(
 					pg.IntExp(
 						pg.CASE().
-							WHEN(pg.IntExp(db.Param(budgetVersion)).GT(pg.RawInt("0"))).
-							THEN(studyPlanFeedbackState.EXCLUDED.BudgetGoalVersion).
+							WHEN(budgetChanged).
+							THEN(newBudgetVersion).
 							ELSE(studyPlanFeedbackState.BudgetGoalVersion),
 					),
 				),

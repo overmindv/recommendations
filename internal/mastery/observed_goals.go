@@ -245,20 +245,48 @@ func (p *Postgres) RefreshObservedGoals(ctx context.Context, tx pgx.Tx, ids []st
 					RETURNING(pg.RawInt("1")),
 			)
 		masteryBaselines := table.MasteryBaselines.FromSchema("")
-		stmt3 := db.Materialized(
-			pg.WITH(
-				requested,
-				existing,
-				kept,
-				missing,
-				free,
-				written,
-			)(masteryBaselines.INSERT(masteryBaselines.GoalID, masteryBaselines.GoalVersion, masteryBaselines.PolicyRevision, masteryBaselines.ComputedAt, masteryBaselines.Topics, masteryBaselines.Evidence, masteryBaselines.Truncated, masteryBaselines.EvidenceRefs).QUERY(pg.SELECT(db.Param(g.id), db.Param(g.version), db.Param(p.policy.Revision), db.Param(computed), pg.StringExp(pg.CAST(db.Param(topics)).AS("jsonb")), pg.StringExp(pg.CAST(pg.RawString("'[]'")).AS("jsonb")), db.Param(truncated), pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(events)).AS("uuid[]"))).WHERE(pg.IntExp(pg.BinaryOperator(pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(kept)), pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(written)), "+")).EQ(pg.CARDINALITY(pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(events)).AS("uuid[]")))))).ON_CONFLICT(masteryBaselines.GoalID).DO_UPDATE(pg.SET(masteryBaselines.GoalVersion.SET(masteryBaselines.EXCLUDED.GoalVersion), masteryBaselines.PolicyRevision.SET(masteryBaselines.EXCLUDED.PolicyRevision), masteryBaselines.ComputedAt.SET(masteryBaselines.EXCLUDED.ComputedAt), masteryBaselines.Topics.SET(masteryBaselines.EXCLUDED.Topics), masteryBaselines.Evidence.SET(masteryBaselines.EXCLUDED.Evidence), masteryBaselines.Truncated.SET(masteryBaselines.EXCLUDED.Truncated), masteryBaselines.EvidenceRefs.SET(masteryBaselines.EXCLUDED.EvidenceRefs)))),
+		excluded := masteryBaselines.EXCLUDED
+		proofRefs := pg.ArrayExp[pg.StringExpression](pg.CAST(db.Param(events)).AS("uuid[]"))
+		retained := pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(kept))
+		inserted := pg.WRAP(pg.SELECT(pg.COUNT(pg.STAR)).FROM(written))
+		resolvedProofs := pg.IntExp(pg.BinaryOperator(retained, inserted, "+"))
+		saveBaseline := masteryBaselines.INSERT(
+			masteryBaselines.GoalID,
+			masteryBaselines.GoalVersion,
+			masteryBaselines.PolicyRevision,
+			masteryBaselines.ComputedAt,
+			masteryBaselines.Topics,
+			masteryBaselines.Evidence,
+			masteryBaselines.Truncated,
+			masteryBaselines.EvidenceRefs,
+		).
+			QUERY(pg.SELECT(
+				db.Param(g.id),
+				db.Param(g.version),
+				db.Param(p.policy.Revision),
+				db.Param(computed),
+				pg.CAST(db.Param(topics)).AS("jsonb"),
+				pg.CAST(pg.RawString("'[]'")).AS("jsonb"),
+				db.Param(truncated),
+				proofRefs,
+			).WHERE(resolvedProofs.EQ(pg.CARDINALITY(proofRefs)))).
+			ON_CONFLICT(masteryBaselines.GoalID).
+			DO_UPDATE(pg.SET(
+				masteryBaselines.GoalVersion.SET(excluded.GoalVersion),
+				masteryBaselines.PolicyRevision.SET(excluded.PolicyRevision),
+				masteryBaselines.ComputedAt.SET(excluded.ComputedAt),
+				masteryBaselines.Topics.SET(excluded.Topics),
+				masteryBaselines.Evidence.SET(excluded.Evidence),
+				masteryBaselines.Truncated.SET(excluded.Truncated),
+				masteryBaselines.EvidenceRefs.SET(excluded.EvidenceRefs),
+			))
+		observedSnapshot := db.Materialized(
+			pg.WITH(requested, existing, kept, missing, free, written)(saveBaseline),
 			"requested",
 			"existing",
 			"kept",
 		)
-		db.Queue(batch, stmt3).Exec(checkObservedSnapshot)
+		db.Queue(batch, observedSnapshot).Exec(checkObservedSnapshot)
 		active = append(active, g.id)
 		if batch.Len() == observedSnapshotBatch {
 			if flushErr := tx.SendBatch(ctx, batch).Close(); flushErr != nil {
