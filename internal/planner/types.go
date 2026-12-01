@@ -24,9 +24,15 @@ type Request struct {
 }
 
 type Topic struct {
-	Title           string   `json:"title,omitempty"`
-	ID              string   `json:"id"`
-	PrerequisiteIDs []string `json:"prerequisite_ids"`
+	Title            string                 `json:"title,omitempty"`
+	ID               string                 `json:"id"`
+	PrerequisiteIDs  []string               `json:"prerequisite_ids"`
+	LearningMetadata *TopicLearningMetadata `json:"learning_metadata,omitempty"`
+}
+
+type TopicLearningMetadata struct {
+	EstimatedMinutes *int     `json:"estimated_minutes"`
+	Outcomes         []string `json:"outcomes"`
 }
 
 type Task struct {
@@ -65,17 +71,18 @@ type Session struct {
 }
 
 type TopicInsight struct {
-	TopicID               string   `json:"topic_id"`
-	IsTarget              bool     `json:"is_target"`
-	AcceptedTasks         int      `json:"accepted_tasks"`
-	FailedTasks           int      `json:"failed_tasks"`
-	EligibleTasks         int      `json:"eligible_tasks"`
-	PlannedTasks          int      `json:"planned_tasks"`
-	RemainingToReadiness  int      `json:"remaining_to_readiness"`
-	RecommendedDifficulty string   `json:"recommended_difficulty"`
-	MinimumMinutes        int      `json:"minimum_minutes"`
-	BlockedBy             []string `json:"blocked_by"`
-	NextAction            string   `json:"next_action"`
+	LearningMetadata      *TopicLearningMetadata `json:"learning_metadata,omitempty"`
+	TopicID               string                 `json:"topic_id"`
+	IsTarget              bool                   `json:"is_target"`
+	AcceptedTasks         int                    `json:"accepted_tasks"`
+	FailedTasks           int                    `json:"failed_tasks"`
+	EligibleTasks         int                    `json:"eligible_tasks"`
+	PlannedTasks          int                    `json:"planned_tasks"`
+	RemainingToReadiness  int                    `json:"remaining_to_readiness"`
+	RecommendedDifficulty string                 `json:"recommended_difficulty"`
+	MinimumMinutes        int                    `json:"minimum_minutes"`
+	BlockedBy             []string               `json:"blocked_by"`
+	NextAction            string                 `json:"next_action"`
 }
 
 type Item struct {

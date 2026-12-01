@@ -27,7 +27,8 @@ func Validate(in Request) error {
 	}
 	topics := make(map[string]Topic, len(in.Topics))
 	for _, topic := range in.Topics {
-		if !utf8.ValidString(topic.Title) || len(topic.Title) > 2000 || !ValidID(topic.ID) || len(topic.PrerequisiteIDs) >= MaxTopics {
+		if !utf8.ValidString(topic.Title) || len(topic.Title) > 2000 || !ValidID(topic.ID) ||
+			len(topic.PrerequisiteIDs) >= MaxTopics || !validTopicLearningMetadata(topic.LearningMetadata) {
 			return ErrInvalidInput
 		}
 		if _, exists := topics[topic.ID]; exists {
