@@ -76,7 +76,12 @@ func TestDeadlineUsesLearnerCalendar(t *testing.T) {
 	if err := checkDeadline(in, Availability{AvailabilityInput: AvailabilityInput{Timezone: "UTC"}}, now); !errors.Is(err, ErrInvalid) {
 		t.Error("past UTC date was accepted", err)
 	}
-	for _, zone := range []string{"", "Local", "../../etc/passwd", "Europe/NoSuchCity"} {
+	for _, zone := range []string{
+		"",
+		"Local",
+		"../../etc/passwd",
+		"No/Such",
+	} {
 		if err := (AvailabilityInput{WeeklyMinutes: 120, Timezone: zone}).validate(); !errors.Is(err, ErrInvalid) {
 			t.Error("invalid timezone accepted", zone)
 		}
