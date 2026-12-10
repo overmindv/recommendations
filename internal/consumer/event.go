@@ -24,16 +24,16 @@ const (
 )
 
 type taskResult struct {
-	SubmissionID string    `json:"submission_id"`
-	LearnerID    string    `json:"learner_id"`
-	TaskID       string    `json:"task_id"`
-	VersionID    string    `json:"task_version_id"`
-	Topics       []string  `json:"topic_ids"`
-	Difficulty   string    `json:"difficulty,omitempty"`
-	Verdict      string    `json:"verdict"`
-	GradedAt     time.Time `json:"graded_at"`
-	Independent  *bool     `json:"first_independent_attempt"`
-	Correction   int64     `json:"correction_version"`
+	SubmissionID string          `json:"submission_id"`
+	LearnerID    string          `json:"learner_id"`
+	TaskID       string          `json:"task_id"`
+	VersionID    string          `json:"task_version_id"`
+	Topics       []string        `json:"topic_ids"`
+	Difficulty   json.RawMessage `json:"difficulty,omitempty"`
+	Verdict      string          `json:"verdict"`
+	GradedAt     time.Time       `json:"graded_at"`
+	Independent  *bool           `json:"first_independent_attempt"`
+	Correction   int64           `json:"correction_version"`
 }
 
 type taskEnvelope struct {
@@ -107,8 +107,8 @@ func (e taskEnvelope) valid(key string) bool {
 		p.Topics == nil || len(p.Topics) > 8 || !validVerdict(p.Verdict) {
 		return false
 	}
-	switch p.Difficulty {
-	case "", "easy", "medium", "hard":
+	switch string(p.Difficulty) {
+	case "", `"easy"`, `"medium"`, `"hard"`:
 	default:
 		return false
 	}
