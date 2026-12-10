@@ -107,10 +107,12 @@ func (e taskEnvelope) valid(key string) bool {
 		p.Topics == nil || len(p.Topics) > 8 || !validVerdict(p.Verdict) {
 		return false
 	}
-	switch string(p.Difficulty) {
-	case "", `"easy"`, `"medium"`, `"hard"`:
-	default:
-		return false
+	if len(p.Difficulty) > 0 {
+		var difficulty string
+		if err := json.Unmarshal(p.Difficulty, &difficulty); err != nil ||
+			(difficulty != "easy" && difficulty != "medium" && difficulty != "hard") {
+			return false
+		}
 	}
 	for _, id := range []string{e.ID, p.SubmissionID, p.LearnerID, p.TaskID, p.VersionID} {
 		if !planner.ValidID(id) {
