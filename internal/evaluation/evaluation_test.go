@@ -58,11 +58,11 @@ func TestEvaluationRegressionFixtures(t *testing.T) {
 
 	data := fixture(t)
 	report, err := Evaluate(t.Context(), bytes.NewReader(data))
-	if err != nil || !report.Passed || len(report.Cases) != 8 || report.ExpertRated != 0 {
+	if err != nil || !report.Passed || len(report.Cases) != 9 || report.ExpertRated != 0 {
 		t.Fatal("evaluation expectations or human review status changed", report, err)
 	}
-	if report.Development.Cases != 3 || report.Holdout.Cases != 5 || report.Holdout.Passed != 5 ||
-		report.Development.Adaptive.Covered != 2 || report.Development.Static.Covered != 2 ||
+	if report.Development.Cases != 4 || report.Holdout.Cases != 5 || report.Holdout.Passed != 5 ||
+		report.Development.Adaptive.Covered != 3 || report.Development.Static.Covered != 3 ||
 		report.Holdout.Adaptive.Covered != 3 || report.Holdout.Static.Covered != 1 {
 		t.Fatal("split or coverage changed", report.Development, report.Holdout)
 	}
@@ -284,7 +284,7 @@ func TestEvaluationInvalidDatasetAndRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := Evaluate(t.Context(), bytes.NewReader(raw))
-	if err != nil || report.Passed || len(report.Cases[0].Regressions) != 1 || report.Development.Passed != 2 {
+	if err != nil || report.Passed || len(report.Cases[0].Regressions) != 1 || report.Development.Passed != 3 {
 		t.Fatal("an unexpected plan did not fail the gate", err)
 	}
 	d.Resources[0].WithdrawnAt = time.Time{}
