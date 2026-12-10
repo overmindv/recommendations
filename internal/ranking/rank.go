@@ -84,10 +84,13 @@ func Rank(request Request, policy Policy) (Result, error) {
 		}
 	}
 	slices.SortFunc(ranked, func(a, b scored) int {
+		left, right := request.Candidates[a.input], request.Candidates[b.input]
+		if request.PreferShorter && left.Minutes != right.Minutes {
+			return cmp.Compare(left.Minutes, right.Minutes)
+		}
 		if comparison := cmp.Compare(b.total, a.total); comparison != 0 {
 			return comparison
 		}
-		left, right := request.Candidates[a.input], request.Candidates[b.input]
 
 		return cmp.Or(cmp.Compare(left.Kind, right.Kind), cmp.Compare(left.ID, right.ID),
 			cmp.Compare(left.RevisionID, right.RevisionID), cmp.Compare(left.TopicID, right.TopicID))

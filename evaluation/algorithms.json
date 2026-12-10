@@ -16,7 +16,8 @@
     {"id": "arrays", "prerequisites": []},
     {"id": "binary-search", "prerequisites": ["arrays"]},
     {"id": "time-complexity", "prerequisites": []},
-    {"id": "binary-boundaries", "prerequisites": ["binary-search", "time-complexity"]}
+    {"id": "binary-boundaries", "prerequisites": ["binary-search", "time-complexity"]},
+    {"id": "array-basics", "prerequisites": []}
   ],
   "resources": [
     {"id": "arrays-note", "revision": "v1", "topic": "arrays", "stage": "theory", "minutes": 8, "published_at": "2026-10-01T00:00:00Z", "withdrawn_at": "2026-10-14T00:00:00Z"},
@@ -36,13 +37,18 @@
     {"id": "complexity-check", "revision": "v1", "topic": "time-complexity", "stage": "independent_check", "minutes": 7, "difficulty": "medium", "published_at": "2026-10-01T00:00:00Z"},
     {"id": "boundaries-note", "revision": "v1", "topic": "binary-boundaries", "stage": "theory", "minutes": 9, "published_at": "2026-10-01T00:00:00Z"},
     {"id": "boundaries-drill", "revision": "v1", "topic": "binary-boundaries", "stage": "practice", "minutes": 10, "difficulty": "easy", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"},
-    {"id": "boundaries-check", "revision": "v1", "topic": "binary-boundaries", "stage": "independent_check", "minutes": 9, "difficulty": "medium", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"}
+    {"id": "boundaries-check", "revision": "v1", "topic": "binary-boundaries", "stage": "independent_check", "minutes": 9, "difficulty": "medium", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"},
+    {"id": "array-basics-theory", "revision": "v1", "topic": "array-basics", "stage": "theory", "minutes": 8, "published_at": "2026-10-01T00:00:00Z"},
+    {"id": "array-basics-short", "revision": "v1", "topic": "array-basics", "stage": "practice", "minutes": 10, "difficulty": "easy", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"},
+    {"id": "array-basics-long", "revision": "v1", "topic": "array-basics", "stage": "practice", "minutes": 31, "difficulty": "medium", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"},
+    {"id": "array-basics-check", "revision": "v1", "topic": "array-basics", "stage": "independent_check", "minutes": 8, "difficulty": "easy", "languages": ["python"], "published_at": "2026-10-01T00:00:00Z"}
   ],
   "curriculum": [
     {"topic": "arrays", "resources": ["arrays-note", "arrays-drill", "arrays-check"]},
     {"topic": "binary-search", "resources": ["search-note", "search-drill", "search-check"]},
     {"topic": "time-complexity", "resources": ["complexity-note", "complexity-drill", "complexity-check"]},
-    {"topic": "binary-boundaries", "resources": ["boundaries-note", "boundaries-drill", "boundaries-check"]}
+    {"topic": "binary-boundaries", "resources": ["boundaries-note", "boundaries-drill", "boundaries-check"]},
+    {"topic": "array-basics", "resources": ["array-basics-theory", "array-basics-short", "array-basics-check"]}
   ],
   "cases": [
     {
@@ -52,6 +58,15 @@
       "budget": {"timezone": "UTC", "available_minutes": 90, "goal_minutes": 90, "reserved_minutes": 0, "max_weeks": 2},
       "languages": ["python"],
       "expect": {"scheduled_checks": ["arrays", "binary-search"]}
+    },
+    {
+      "id": "shorter-practice-keeps-check",
+      "as_of": "2026-10-05T09:00:00Z",
+      "targets": ["array-basics"],
+      "budget": {"timezone": "UTC", "available_minutes": 42, "goal_minutes": 42, "reserved_minutes": 0, "max_weeks": 1},
+      "languages": ["python"],
+      "difficulty_hints": {"array-basics": 1},
+      "expect": {"scheduled_checks": ["array-basics"]}
     },
     {
       "id": "tight-deadline",

@@ -53,6 +53,7 @@ type Request struct {
 	AllowedLanguages []string
 	BudgetMinutes    int
 	PreviousKind     Kind
+	PreferShorter    bool
 	DifficultyShift  int
 	Limit            int
 }

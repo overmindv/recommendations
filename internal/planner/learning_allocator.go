@@ -185,6 +185,29 @@ func meetsThreshold(knowledge *ranking.Knowledge, threshold int) bool {
 
 func (a *studyAllocator) placeTopic(ctx context.Context, id string, topic ranking.Topic, state studyProgress,
 	choices studyChoices, required int, needed, remedial bool) (int, StudyStage, string, error) {
+	last, stage, reason, err := a.tryTopic(ctx, id, topic, state, choices, required, needed, remedial, false)
+	if err != nil || !needed || remedial {
+		return last, stage, reason, err
+	}
+	timedCheck := reason == unmetMissingResource && stage == StudyCheck &&
+		slices.ContainsFunc(choices.checks, func(option studyOption) bool {
+			return option.reviewUntil != ""
+		})
+	if reason != unmetTimeBudget && !timedCheck {
+		return last, stage, reason, nil
+	}
+
+	// Более короткие шаги могут оставить время на проверку до её срока.
+	next, fallbackStage, fallbackReason, err := a.tryTopic(ctx, id, topic, state, choices, required, needed, false, true)
+	if err != nil || fallbackReason == "" {
+		return next, fallbackStage, fallbackReason, err
+	}
+
+	return last, stage, reason, nil
+}
+
+func (a *studyAllocator) tryTopic(ctx context.Context, id string, topic ranking.Topic, state studyProgress,
+	choices studyChoices, required int, needed, remedial, preferShorter bool) (int, StudyStage, string, error) {
 	stages := []struct {
 		name    StudyStage
 		options []studyOption
@@ -217,7 +240,7 @@ func (a *studyAllocator) placeTopic(ctx context.Context, id string, topic rankin
 		if stage.name == StudyPractice {
 			reserved = a.onlyCheck(choices.checks, from)
 		}
-		week, best, reason, err := a.pick(ctx, id, topic.Knowledge, from, stage.options, !needed, reserved, stage.name)
+		week, best, reason, err := a.pick(ctx, id, topic.Knowledge, from, stage.options, !needed, reserved, stage.name, preferShorter)
 		if err != nil || reason != "" {
 			if err == nil && remedial && stage.name == StudyCheck && n > 0 {
 				return from, stage.name, reason, nil
@@ -266,7 +289,7 @@ func (a *studyAllocator) onlyCheck(options []studyOption, from int) string {
 }
 
 func (a *studyAllocator) pick(ctx context.Context, id string, knowledge *ranking.Knowledge, from int, options []studyOption,
-	dueOnly bool, reserved string, stage StudyStage) (int, StudyItem, string, error) {
+	dueOnly bool, reserved string, stage StudyStage, preferShorter bool) (int, StudyItem, string, error) {
 	usable := make([]studyOption, 0, len(options))
 	for _, option := range options {
 		row := a.request.Resources[option.input]
@@ -286,6 +309,7 @@ func (a *studyAllocator) pick(ctx context.Context, id string, knowledge *ranking
 			Knowledge: knowledge,
 		}},
 		AllowedLanguages: a.request.AllowedLanguages,
+		PreferShorter:    preferShorter,
 		Limit:            limit,
 		Candidates:       make([]ranking.Candidate, 0, len(usable)),
 	}
