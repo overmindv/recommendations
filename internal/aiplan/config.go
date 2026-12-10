@@ -27,7 +27,7 @@ func FromEnv() (*Engine, error) {
 		return nil, errors.New("AI_FREE_TIER_CONFIRMED must be true for accounts without paid billing")
 	}
 	providers := []Provider{}
-	for _, name := range []string{"gemini", "groq", providerOpenRouter} {
+	for _, name := range []string{geminiProvider, groqProvider, providerOpenRouter} {
 		prefix := strings.ToUpper(name)
 		key := strings.TrimSpace(os.Getenv(prefix + "_API_KEY"))
 		model := strings.TrimSpace(os.Getenv(prefix + "_MODEL"))
