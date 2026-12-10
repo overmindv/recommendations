@@ -141,8 +141,11 @@ func TestOutcomeEnvelopeAcceptsOptionalScoringDifficulty(t *testing.T) {
 		t.Fatal("событие со сложностью версии отклонено")
 	}
 
-	record.Value = []byte(strings.Replace(string(record.Value), `"difficulty":"hard"`, `"difficulty":"unknown"`, 1))
-	if got := decodeMessage(record, activity.DefaultLearningTopic); got.reject != invalidEvent {
-		t.Fatal("неизвестная сложность принята")
+	for _, invalid := range []string{`"unknown"`, `""`, "null"} {
+		bad := *record
+		bad.Value = []byte(strings.Replace(string(record.Value), `"difficulty":"hard"`, `"difficulty":`+invalid, 1))
+		if got := decodeMessage(&bad, activity.DefaultLearningTopic); got.reject != invalidEvent {
+			t.Fatalf("недопустимая сложность принята: %s", invalid)
+		}
 	}
 }
