@@ -127,7 +127,7 @@ func BuildLearningPlan(ctx context.Context, now time.Time, request LearningReque
 		return plan, nil
 	}
 	if len(remaining) < len(graph.targets) {
-		plan.Suggestions = append(plan.Suggestions, ScopeSuggestion{Kind: "reduce_scope", TopicIDs: remaining})
+		plan.Suggestions = append(plan.Suggestions, ScopeSuggestion{Kind: reduceScopeSuggestion, TopicIDs: remaining})
 	}
 	if request.Budget.Deadline != "" && !plan.HorizonLimited && hasTimeShortage(plan) {
 		budget := request.Budget
@@ -170,7 +170,7 @@ func ContinueLearningPlan(ctx context.Context, now time.Time, request LearningRe
 	}
 	plan, remaining, err := allocateStudy(ctx, request, graph, book, calendar, &previous)
 	if err == nil && len(remaining) < len(graph.targets) && len(plan.UnmetOutcomes) != 0 {
-		plan.Suggestions = append(plan.Suggestions, ScopeSuggestion{Kind: "reduce_scope", TopicIDs: remaining})
+		plan.Suggestions = append(plan.Suggestions, ScopeSuggestion{Kind: reduceScopeSuggestion, TopicIDs: remaining})
 	}
 
 	return plan, err
