@@ -131,7 +131,9 @@ func ReadStudyScope(ctx context.Context, tx pgx.Tx, targets []string) (map[strin
 			return nil, nil, err
 		}
 		missing = missing || !active
-		scope[id], ids = ranking.Topic{Prerequisites: prerequisites}, append(ids, id)
+		scope[id], ids = ranking.Topic{
+			Prerequisites: prerequisites,
+		}, append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err

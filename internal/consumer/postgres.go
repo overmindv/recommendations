@@ -26,7 +26,11 @@ type Postgres struct {
 	completionChecks bool
 }
 
-func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
+func NewPostgres(pool *pgxpool.Pool) *Postgres {
+	return &Postgres{
+		pool: pool,
+	}
+}
 
 func (p Postgres) WithCompletionChecks() *Postgres {
 	p.completionChecks = true
@@ -39,7 +43,11 @@ func NewPostgresWithPlanChanges(pool *pgxpool.Pool, delay time.Duration, baselin
 		return nil, errors.New("invalid study plan change configuration")
 	}
 
-	return &Postgres{pool: pool, rebuildDelay: delay, baselines: baselines}, nil
+	return &Postgres{
+		pool:         pool,
+		rebuildDelay: delay,
+		baselines:    baselines,
+	}, nil
 }
 
 func (p *Postgres) apply(ctx context.Context, messages []message) error {

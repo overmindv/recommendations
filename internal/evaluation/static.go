@@ -10,8 +10,10 @@ import (
 
 func staticPlan(ctx context.Context, s snapshot, units []unit) (planner.LearningPlan, error) {
 	plan := planner.LearningPlan{
-		Timezone: s.calendar.Timezone, WeeklyMinutes: s.calendar.WeeklyMinutes,
-		HorizonLimited: s.calendar.HorizonLimited, Weeks: make([]planner.LearningWeek, len(s.calendar.Weeks)),
+		Timezone:       s.calendar.Timezone,
+		WeeklyMinutes:  s.calendar.WeeklyMinutes,
+		HorizonLimited: s.calendar.HorizonLimited,
+		Weeks:          make([]planner.LearningWeek, len(s.calendar.Weeks)),
 	}
 	for i, week := range s.calendar.Weeks {
 		plan.Weeks[i].StudyWeek = week
@@ -34,12 +36,19 @@ func staticPlan(ctx context.Context, s snapshot, units []unit) (planner.Learning
 			}
 		}
 		if len(blocked) > 0 {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: prerequisiteIssue, BlockedBy: blocked})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{
+				TopicID:   topicID,
+				Reason:    prerequisiteIssue,
+				BlockedBy: blocked,
+			})
 
 			continue
 		}
 		if count+len(row.Sequence) > planner.MaxLearningItems {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: planLimitIssue})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{
+				TopicID: topicID,
+				Reason:  planLimitIssue,
+			})
 
 			continue
 		}
@@ -59,13 +68,20 @@ func staticPlan(ctx context.Context, s snapshot, units []unit) (planner.Learning
 func placeUnit(weeks []planner.LearningWeek, cursor int, s snapshot, topic string, sequence, guards []string) (int, *planner.UnmetOutcome, int) {
 	stages := [...]planner.StudyStage{planner.StudyTheory, planner.StudyPractice, planner.StudyCheck}
 	if len(sequence) != len(stages) {
-		return 0, &planner.UnmetOutcome{TopicID: topic, Reason: missingResourceIssue}, 0
+		return 0, &planner.UnmetOutcome{
+			TopicID: topic,
+			Reason:  missingResourceIssue,
+		}, 0
 	}
 	var choices [len(stages)]candidate
 	for i, stage := range stages {
 		entry, ok := s.byName[sequence[i]]
 		if !ok || !s.admissible(entry) {
-			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: stage, Reason: missingResourceIssue}, 0
+			return 0, &planner.UnmetOutcome{
+				TopicID: topic,
+				Stage:   stage,
+				Reason:  missingResourceIssue,
+			}, 0
 		}
 		choices[i] = entry
 	}
@@ -84,17 +100,29 @@ func placeUnit(weeks []planner.LearningWeek, cursor int, s snapshot, topic strin
 				prior.week.PlannedMinutes -= prior.entry.item.Minutes
 			}
 
-			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: entry.spec.Stage, Reason: timeBudgetIssue}, 0
+			return 0, &planner.UnmetOutcome{
+				TopicID: topic,
+				Stage:   entry.spec.Stage,
+				Reason:  timeBudgetIssue,
+			}, 0
 		}
 		week := &weeks[cursor]
 		week.PlannedMinutes += entry.item.Minutes
-		reserved = append(reserved, reservation{week: week, entry: entry})
+		reserved = append(reserved, reservation{
+			week:  week,
+			entry: entry,
+		})
 	}
 	for _, choice := range reserved {
 		entry := choice.entry
 		choice.week.Items = append(choice.week.Items, planner.StudyItem{
-			Ranked: ranking.Ranked{ResourceKey: entry.item.ResourceKey, TopicID: topic, Minutes: entry.item.Minutes},
-			Stage:  entry.spec.Stage, RequiresCheck: slices.Clone(guards),
+			Ranked: ranking.Ranked{
+				ResourceKey: entry.item.ResourceKey,
+				TopicID:     topic,
+				Minutes:     entry.item.Minutes,
+			},
+			Stage:         entry.spec.Stage,
+			RequiresCheck: slices.Clone(guards),
 		})
 	}
 

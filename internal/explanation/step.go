@@ -57,31 +57,51 @@ type Step struct {
 
 func ForStep(item planner.StudyItem, evidence *mastery.Topic) Step {
 	summary := evidenceFor(item.TopicID, evidence)
-	step := Step{Evidence: summary, Reasons: make([]Reason, 0, 4)}
+	step := Step{
+		Evidence: summary,
+		Reasons:  make([]Reason, 0, 4),
+	}
 	decision := item.Decision
 	switch {
 	case summary.Uncertainty != sufficientEvidence:
-		step.Reasons = append(step.Reasons, Reason{Code: LimitedEvidence, TopicID: summary.TopicID})
+		step.Reasons = append(step.Reasons, Reason{
+			Code:    LimitedEvidence,
+			TopicID: summary.TopicID,
+		})
 	case decision != nil && summary.ScoreBPS != nil && *summary.ScoreBPS < decision.RequiredBPS:
-		step.Reasons = append(step.Reasons, Reason{Code: TopicGap, TopicID: summary.TopicID})
+		step.Reasons = append(step.Reasons, Reason{
+			Code:    TopicGap,
+			TopicID: summary.TopicID,
+		})
 	}
 	if decision != nil && decision.ReviewDue && item.Stage == planner.StudyCheck {
-		step.Reasons = append(step.Reasons, Reason{Code: DueReview, TopicID: summary.TopicID})
+		step.Reasons = append(step.Reasons, Reason{
+			Code:    DueReview,
+			TopicID: summary.TopicID,
+		})
 	}
 	guards := slices.Clone(item.RequiresCheck)
 	slices.Sort(guards)
 	for _, id := range slices.Compact(guards) {
 		if id != summary.TopicID && planner.ValidID(id) {
-			step.Reasons = append(step.Reasons, Reason{Code: Prerequisite, TopicID: id})
+			step.Reasons = append(step.Reasons, Reason{
+				Code:    Prerequisite,
+				TopicID: id,
+			})
 
 			break
 		}
 	}
 	if item.Minutes > 0 && item.Minutes <= ranking.MaxMinutes {
-		step.Reasons = append(step.Reasons, Reason{Code: TimeFit, Minutes: item.Minutes})
+		step.Reasons = append(step.Reasons, Reason{
+			Code:    TimeFit,
+			Minutes: item.Minutes,
+		})
 	}
 	if len(step.Reasons) == 0 {
-		step.Reasons = append(step.Reasons, Reason{Code: LearningSequence})
+		step.Reasons = append(step.Reasons, Reason{
+			Code: LearningSequence,
+		})
 	}
 	for i := range step.Reasons {
 		step.Reasons[i].Message = stepMessage(step.Reasons[i])
@@ -122,7 +142,10 @@ func evidenceFor(id string, topic *mastery.Topic) Evidence {
 	if !planner.ValidID(id) {
 		id = ""
 	}
-	out := Evidence{TopicID: id, Uncertainty: notRecordedReason}
+	out := Evidence{
+		TopicID:     id,
+		Uncertainty: notRecordedReason,
+	}
 	if id == "" || topic == nil || topic.ID != id {
 		return out
 	}
@@ -137,7 +160,10 @@ func evidenceFor(id string, topic *mastery.Topic) Evidence {
 	}
 	if topic.SampleCount < 1 || topic.SampleCount > 512 || topic.ScoreBPS == nil || *topic.ScoreBPS < 0 || *topic.ScoreBPS > 10000 ||
 		topic.LastEvidenceAt == nil || topic.LastEvidenceAt.IsZero() {
-		return Evidence{TopicID: id, Uncertainty: notRecordedReason}
+		return Evidence{
+			TopicID:     id,
+			Uncertainty: notRecordedReason,
+		}
 	}
 	out.SampleCount = topic.SampleCount
 	out.ScoreBPS = new(*topic.ScoreBPS)

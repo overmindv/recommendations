@@ -172,10 +172,15 @@ func Summary(p Plan) Plan {
 	d.ExcludedTaskIDs = nil
 	for i := range d.Materials {
 		m := d.Materials[i]
-		d.Materials[i] = Material{ID: m.ID, Status: m.Status}
+		d.Materials[i] = Material{
+			ID:     m.ID,
+			Status: m.Status,
+		}
 	}
 	for i := range d.Tasks {
-		d.Tasks[i] = Task{ID: d.Tasks[i].ID}
+		d.Tasks[i] = Task{
+			ID: d.Tasks[i].ID,
+		}
 	}
 	p.Document = d
 

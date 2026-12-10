@@ -81,8 +81,14 @@ type budget struct {
 }
 
 func (b budget) value() planner.StudyBudget {
-	return planner.StudyBudget{Timezone: b.Timezone, Deadline: b.Deadline, AvailableMinutes: b.Available,
-		GoalMinutes: b.Goal, ReservedMinutes: b.Reserved, MaxWeeks: b.Weeks}
+	return planner.StudyBudget{
+		Timezone:         b.Timezone,
+		Deadline:         b.Deadline,
+		AvailableMinutes: b.Available,
+		GoalMinutes:      b.Goal,
+		ReservedMinutes:  b.Reserved,
+		MaxWeeks:         b.Weeks,
+	}
 }
 
 type observation struct {
@@ -144,7 +150,10 @@ func (d dataset) validate() (catalog, error) {
 		len(d.Resources) > ranking.MaxCandidates || len(d.Cases) < 2 || len(d.Cases) > maxCases {
 		return catalog{}, errors.New("invalid evaluation header")
 	}
-	c := catalog{topics: make(map[string]topicSpec, len(d.Topics)), resources: make(map[string][]resourceSpec)}
+	c := catalog{
+		topics:    make(map[string]topicSpec, len(d.Topics)),
+		resources: make(map[string][]resourceSpec),
+	}
 	for i, row := range d.Topics {
 		if _, exists := c.topics[row.ID]; exists || !slug.MatchString(row.ID) || !uniqueSlugs(row.Prerequisites, ranking.MaxTopics-1) {
 			return catalog{}, fmt.Errorf("invalid topic at row %d", i+1)

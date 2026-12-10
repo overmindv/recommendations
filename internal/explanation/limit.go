@@ -15,7 +15,9 @@ func Limits(outcomes []planner.UnmetOutcome) []Limit {
 		if !planner.ValidID(row.TopicID) {
 			continue
 		}
-		limit := Limit{TopicID: row.TopicID}
+		limit := Limit{
+			TopicID: row.TopicID,
+		}
 		switch row.Stage {
 		case planner.StudyTheory, planner.StudyPractice, planner.StudyCheck:
 			limit.Stage = row.Stage

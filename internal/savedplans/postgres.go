@@ -19,7 +19,9 @@ type Store interface {
 	Change(context.Context, string, string, string, Input) (Plan, error)
 	Clone(context.Context, string, string, string) (Plan, error)
 }
-type Postgres struct{ Pool *pgxpool.Pool }
+type Postgres struct {
+	Pool *pgxpool.Pool
+}
 
 func scan(row pgx.Row) (Plan, error) {
 	var p Plan
@@ -293,7 +295,10 @@ func (p *Postgres) Clone(ctx context.Context, id, actor, newID string) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
-	plan, err := create(ctx, tx, actor, Input{ID: newID, Document: Reset(source.Document)})
+	plan, err := create(ctx, tx, actor, Input{
+		ID:       newID,
+		Document: Reset(source.Document),
+	})
 	if err != nil {
 		return Plan{}, err
 	}

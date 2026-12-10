@@ -22,7 +22,10 @@ const (
 	difficultyHard              = "hard"
 )
 
-type outcome struct{ accepted, failed bool }
+type outcome struct {
+	accepted bool
+	failed   bool
+}
 type candidate struct {
 	task     Task
 	minutes  int
@@ -40,7 +43,13 @@ func Build(ctx context.Context, in Request) (Plan, error) {
 	if err := Validate(in); err != nil {
 		return Plan{}, err
 	}
-	plan := Plan{PolicyVersion: PolicyVersion, Warnings: []string{}, Items: []Item{}, Sessions: []Session{}, RequestedSessions: max(1, in.SessionCount)}
+	plan := Plan{
+		PolicyVersion:     PolicyVersion,
+		Warnings:          []string{},
+		Items:             []Item{},
+		Sessions:          []Session{},
+		RequestedSessions: max(1, in.SessionCount),
+	}
 	if in.InputTruncated {
 		plan.Warnings = append(plan.Warnings, "PARTIAL_DATA")
 	}
@@ -150,13 +159,23 @@ func Build(ctx context.Context, in Request) (Plan, error) {
 		if reason == reasonPrerequisite {
 			priority = 2
 		}
-		candidates = append(candidates, candidate{task: task, minutes: estimatedMinutes(task), reason: reason, failed: results[task.ID].failed, fit: level - d, priority: priority})
+		candidates = append(candidates, candidate{
+			task:     task,
+			minutes:  estimatedMinutes(task),
+			reason:   reason,
+			failed:   results[task.ID].failed,
+			fit:      level - d,
+			priority: priority,
+		})
 	}
 	selectedCount := make(map[string]int)
 	selectedTypeCount := make(map[string]map[string]int)
 	used := make(map[string]bool)
 	for number := 1; number <= plan.RequestedSessions; number++ {
-		session := Session{Number: number, Items: []Item{}}
+		session := Session{
+			Number: number,
+			Items:  []Item{},
+		}
 		for len(session.Items) < MaxItems {
 			if err := ctx.Err(); err != nil {
 				return Plan{}, err
@@ -174,7 +193,16 @@ func Build(ctx context.Context, in Request) (Plan, error) {
 				break
 			}
 			c := candidates[best]
-			session.Items = append(session.Items, Item{TaskID: c.task.ID, TaskVersionID: c.task.TaskVersionID, TopicID: c.task.TopicID, Title: c.task.Title, Difficulty: c.task.Difficulty, TaskType: c.task.TaskType, EstimatedMinutes: c.minutes, ReasonCode: c.reason})
+			session.Items = append(session.Items, Item{
+				TaskID:           c.task.ID,
+				TaskVersionID:    c.task.TaskVersionID,
+				TopicID:          c.task.TopicID,
+				Title:            c.task.Title,
+				Difficulty:       c.task.Difficulty,
+				TaskType:         c.task.TaskType,
+				EstimatedMinutes: c.minutes,
+				ReasonCode:       c.reason,
+			})
 			session.TotalMinutes += c.minutes
 			used[c.task.ID] = true
 			selectedCount[c.task.TopicID]++

@@ -13,7 +13,9 @@ const StudyMetricsPath = "/internal/metrics/study"
 
 func (m *Study) Handler(token string) http.Handler {
 	expected := sha256.Sum256([]byte(token))
-	scrape := promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{MaxRequestsInFlight: 2})
+	scrape := promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{
+		MaxRequestsInFlight: 2,
+	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

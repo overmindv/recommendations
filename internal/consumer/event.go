@@ -67,7 +67,12 @@ type message struct {
 }
 
 func decodeMessage(record *kgo.Record, contentTopic string) message {
-	msg := message{topic: record.Topic, partition: record.Partition, offset: record.Offset, reject: invalidEvent}
+	msg := message{
+		topic:     record.Topic,
+		partition: record.Partition,
+		offset:    record.Offset,
+		reject:    invalidEvent,
+	}
 	if len(record.Value) == 0 || len(record.Value) > maxEventBytes || len(record.Key) != 36 {
 		return msg
 	}
@@ -89,7 +94,12 @@ func decodeMessage(record *kgo.Record, contentTopic string) message {
 			return msg
 		}
 		msg.source, msg.id = sourceContent, wire.EventID
-		msg.read = &materialRead{LearnerID: wire.Payload.UserID, MaterialID: wire.AggregateID, RevisionID: wire.RevisionID, At: wire.OccurredAt.UTC()}
+		msg.read = &materialRead{
+			LearnerID:  wire.Payload.UserID,
+			MaterialID: wire.AggregateID,
+			RevisionID: wire.RevisionID,
+			At:         wire.OccurredAt.UTC(),
+		}
 	default:
 		return msg
 	}

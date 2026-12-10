@@ -62,8 +62,15 @@ func Evaluate(ctx context.Context, r io.Reader) (Report, error) {
 		return Report{}, err
 	}
 	slices.SortFunc(d.Cases, func(a, b scenario) int { return cmp.Or(a.AsOf.Compare(b.AsOf), cmp.Compare(a.ID, b.ID)) })
-	report := Report{Schema: 1, Planner: planner.LearningPlanVersion, Ranking: ranking.AlgorithmVersion,
-		Policy: d.Policy.Version, HoldoutFrom: d.HoldoutFrom.UTC(), Passed: true, Cases: make([]caseReport, 0, len(d.Cases))}
+	report := Report{
+		Schema:      1,
+		Planner:     planner.LearningPlanVersion,
+		Ranking:     ranking.AlgorithmVersion,
+		Policy:      d.Policy.Version,
+		HoldoutFrom: d.HoldoutFrom.UTC(),
+		Passed:      true,
+		Cases:       make([]caseReport, 0, len(d.Cases)),
+	}
 	for _, row := range d.Cases {
 		result, err := evaluateCase(ctx, d, c, row)
 		if err != nil {
@@ -104,8 +111,12 @@ func evaluateCase(ctx context.Context, d dataset, c catalog, row scenario) (case
 		return caseReport{}, err
 	}
 	result := caseReport{
-		ID: row.ID, AsOf: row.AsOf.UTC(), Split: "holdout",
-		Adaptive: auditPlan(s, adaptive), Static: auditPlan(s, fixed), ExpertReview: row.ExpertReview,
+		ID:           row.ID,
+		AsOf:         row.AsOf.UTC(),
+		Split:        "holdout",
+		Adaptive:     auditPlan(s, adaptive),
+		Static:       auditPlan(s, fixed),
+		ExpertReview: row.ExpertReview,
 	}
 	if row.AsOf.Before(d.HoldoutFrom) {
 		result.Split = developmentSplit

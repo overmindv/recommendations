@@ -14,7 +14,11 @@ type Worker struct {
 }
 
 func NewWorker(store *Store, source Source, log *slog.Logger) *Worker {
-	return &Worker{store: store, source: source, log: log}
+	return &Worker{
+		store:  store,
+		source: source,
+		log:    log,
+	}
 }
 
 func (w *Worker) Step(ctx context.Context) (bool, error) {

@@ -33,11 +33,23 @@ type Worker struct {
 }
 
 func NewTasksWorker(store *Store, source taskSource, logger *slog.Logger) *Worker {
-	return &Worker{store: store, origin: Tasks, source: source, tasks: source, log: logger}
+	return &Worker{
+		store:  store,
+		origin: Tasks,
+		source: source,
+		tasks:  source,
+		log:    logger,
+	}
 }
 
 func NewContentWorker(store *Store, source snapshotSource, stream materialStream, logger *slog.Logger) *Worker {
-	return &Worker{store: store, origin: Content, source: source, stream: stream, log: logger}
+	return &Worker{
+		store:  store,
+		origin: Content,
+		source: source,
+		stream: stream,
+		log:    logger,
+	}
 }
 
 func (w *Worker) Run(ctx context.Context) error {

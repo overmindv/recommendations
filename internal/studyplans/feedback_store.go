@@ -88,8 +88,13 @@ func (p *Postgres) SubmitFeedback(ctx context.Context, actor, goal string, in Fe
 		if err := applyFeedback(ctx, tx, actor, goal, source, in); err != nil {
 			return err
 		}
-		receipt = FeedbackReceipt{RequestID: in.RequestID, PlanVersion: in.PlanVersion, Action: in.Action,
-			Ordinal: in.Ordinal, WeeklyMinutes: in.WeeklyMinutes}
+		receipt = FeedbackReceipt{
+			RequestID:     in.RequestID,
+			PlanVersion:   in.PlanVersion,
+			Action:        in.Action,
+			Ordinal:       in.Ordinal,
+			WeeklyMinutes: in.WeeklyMinutes,
+		}
 
 		studyPlanFeedback2 := table.StudyPlanFeedback.FromSchema("")
 		stmt2 := studyPlanFeedback2.INSERT(
@@ -113,7 +118,9 @@ func (p *Postgres) SubmitFeedback(ctx context.Context, actor, goal string, in Fe
 }
 
 func readFeedback(ctx context.Context, tx pgx.Tx, goal, request string) (FeedbackReceipt, error) {
-	out := FeedbackReceipt{RequestID: request}
+	out := FeedbackReceipt{
+		RequestID: request,
+	}
 	studyPlanFeedback := table.StudyPlanFeedback.FromSchema("")
 	stmt := pg.SELECT(
 		studyPlanFeedback.PlanVersion,

@@ -44,15 +44,23 @@ func (c catalog) scope(targets []string) map[string]bool {
 
 func asOf(d dataset, c catalog, row scenario) (snapshot, error) {
 	request := planner.LearningRequest{
-		Topics: make(map[string]ranking.Topic), Budget: row.Budget.value(), Ranking: d.Policy,
-		AllowedLanguages: row.Languages, DifficultyHints: make(map[string]int, len(row.DifficultyHints)),
+		Topics:           make(map[string]ranking.Topic),
+		Budget:           row.Budget.value(),
+		Ranking:          d.Policy,
+		AllowedLanguages: row.Languages,
+		DifficultyHints:  make(map[string]int, len(row.DifficultyHints)),
 	}
 	calendar, err := planner.StudyWeeks(row.AsOf, request.Budget)
 	if err != nil {
 		return snapshot{}, err
 	}
-	s := snapshot{request: request, calendar: calendar, byKey: make(map[ranking.ResourceKey]candidate),
-		byName: make(map[string]candidate), aliases: make(map[string]string)}
+	s := snapshot{
+		request:  request,
+		calendar: calendar,
+		byKey:    make(map[ranking.ResourceKey]candidate),
+		byName:   make(map[string]candidate),
+		aliases:  make(map[string]string),
+	}
 	scope := c.scope(row.Targets)
 	latest := observationsAt(row.Observations, row.AsOf)
 	for name := range scope {
@@ -63,7 +71,10 @@ func asOf(d dataset, c catalog, row scenario) (snapshot, error) {
 			topic.Prerequisites = append(topic.Prerequisites, scopedID("topic", pre))
 		}
 		if fact, ok := latest[name]; ok {
-			topic.Knowledge = &ranking.Knowledge{ScoreBPS: fact.Score, Sufficient: fact.Sufficient}
+			topic.Knowledge = &ranking.Knowledge{
+				ScoreBPS:   fact.Score,
+				Sufficient: fact.Sufficient,
+			}
 		}
 		s.request.Topics[id] = topic
 		if hint, ok := row.DifficultyHints[name]; ok {
@@ -137,9 +148,18 @@ func buildCandidate(r resourceSpec, denied bool, history resourceHistory) candid
 		kind = ranking.Theory
 	}
 	row := ranking.Candidate{
-		ResourceKey: ranking.ResourceKey{Kind: kind, ID: scopedID("resource", r.ID), RevisionID: scopedID("revision:"+r.ID, r.Revision)},
-		TopicID:     scopedID("topic", r.Topic), Minutes: r.Minutes, Difficulty: r.Difficulty, Languages: r.Languages,
-		Available: !denied, AlreadySolved: history.completed, Recent: history.recent,
+		ResourceKey: ranking.ResourceKey{
+			Kind:       kind,
+			ID:         scopedID("resource", r.ID),
+			RevisionID: scopedID("revision:"+r.ID, r.Revision),
+		},
+		TopicID:       scopedID("topic", r.Topic),
+		Minutes:       r.Minutes,
+		Difficulty:    r.Difficulty,
+		Languages:     r.Languages,
+		Available:     !denied,
+		AlreadySolved: history.completed,
+		Recent:        history.recent,
 	}
 	if kind == ranking.Theory {
 		row.AlreadySolved, row.Recent = history.finished[r.Revision], false
@@ -148,7 +168,13 @@ func buildCandidate(r resourceSpec, denied bool, history resourceHistory) candid
 		row.Available = false
 	}
 
-	return candidate{spec: r, item: planner.StudyResource{Candidate: row, IndependentCheck: r.Stage == planner.StudyCheck}}
+	return candidate{
+		spec: r,
+		item: planner.StudyResource{
+			Candidate:        row,
+			IndependentCheck: r.Stage == planner.StudyCheck,
+		},
+	}
 }
 
 func scopedID(namespace, name string) string {

@@ -31,7 +31,12 @@ type ProjectedBuilder struct {
 }
 
 func NewProjectedBuilder(pool *pgxpool.Pool, resources ResourceSource, rankingPolicy ranking.Policy, evidencePolicy mastery.Policy) *ProjectedBuilder {
-	return &ProjectedBuilder{pool: pool, resources: resources, ranking: rankingPolicy, evidence: evidencePolicy}
+	return &ProjectedBuilder{
+		pool:      pool,
+		resources: resources,
+		ranking:   rankingPolicy,
+		evidence:  evidencePolicy,
+	}
 }
 
 func (b *ProjectedBuilder) StudyAlternativeAvailable(ctx context.Context, key ranking.ResourceKey) bool {
@@ -65,9 +70,15 @@ func (b *ProjectedBuilder) Build(ctx context.Context, actor, goal string, source
 		return Draft{}, err
 	}
 
-	return Draft{Plan: plan, EvidenceWatermark: evidence.Watermark, EvidencePolicy: b.evidence,
-		ScopeTopics: slices.Sorted(maps.Keys(input.Topics)), EvidenceTopics: evidence.Topics, EvidenceCaptured: now,
-		Guidance: new(studyGuidance(source.TemplateVersion, evidence.Topics))}, nil
+	return Draft{
+		Plan:              plan,
+		EvidenceWatermark: evidence.Watermark,
+		EvidencePolicy:    b.evidence,
+		ScopeTopics:       slices.Sorted(maps.Keys(input.Topics)),
+		EvidenceTopics:    evidence.Topics,
+		EvidenceCaptured:  now,
+		Guidance:          new(studyGuidance(source.TemplateVersion, evidence.Topics)),
+	}, nil
 }
 
 func (b *ProjectedBuilder) inputs(ctx context.Context, actor, goal string, source Sources, rank ranking.Policy,
@@ -107,7 +118,10 @@ func (b *ProjectedBuilder) inputs(ctx context.Context, actor, goal string, sourc
 			continue
 		}
 		topic := topics[score.ID]
-		topic.Knowledge = &ranking.Knowledge{ScoreBPS: *score.ScoreBPS, Sufficient: score.Uncertainty == sufficientEvidence}
+		topic.Knowledge = &ranking.Knowledge{
+			ScoreBPS:   *score.ScoreBPS,
+			Sufficient: score.Uncertainty == sufficientEvidence,
+		}
 		topics[score.ID] = topic
 	}
 	resources, err := b.resources.StudyResources(ctx, actor, goal, ids)
@@ -115,8 +129,12 @@ func (b *ProjectedBuilder) inputs(ctx context.Context, actor, goal string, sourc
 		return planner.LearningRequest{}, time.Time{}, mastery.PlanningEvidence{}, err
 	}
 	input := planner.LearningRequest{
-		TargetTopicIDs: source.TargetTopics, Topics: topics, Resources: resources, AllowedLanguages: source.AllowedLanguages,
-		Budget: source.Budget, Ranking: rank,
+		TargetTopicIDs:   source.TargetTopics,
+		Topics:           topics,
+		Resources:        resources,
+		AllowedLanguages: source.AllowedLanguages,
+		Budget:           source.Budget,
+		Ranking:          rank,
 	}
 	if source.feedbackRevision > 0 {
 		if err := applyResourceFeedback(ctx, b.pool, goal, ids, &input, now); err != nil {

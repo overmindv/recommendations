@@ -32,12 +32,22 @@ func (b *ProjectedBuilder) Rebuild(ctx context.Context, base RebuildBase) (*Draf
 		return nil, nil
 	}
 
-	return &Draft{Plan: plan, EvidenceWatermark: evidence.Watermark, EvidencePolicy: before.EvidencePolicy, ScopeTopics: scope,
-		EvidenceTopics: evidence.Topics, EvidenceCaptured: now, Guidance: &guide}, nil
+	return &Draft{
+		Plan:              plan,
+		EvidenceWatermark: evidence.Watermark,
+		EvidencePolicy:    before.EvidencePolicy,
+		ScopeTopics:       scope,
+		EvidenceTopics:    evidence.Topics,
+		EvidenceCaptured:  now,
+		Guidance:          &guide,
+	}, nil
 }
 
 func continuation(view View) (planner.LearningContinuation, bool) {
-	keep := planner.LearningContinuation{Weeks: make([]planner.LearningWeek, len(view.Weeks)), Remedial: make(map[string]bool)}
+	keep := planner.LearningContinuation{
+		Weeks:    make([]planner.LearningWeek, len(view.Weeks)),
+		Remedial: make(map[string]bool),
+	}
 	failed := make(map[string]int)
 	theory := make(map[string]int)
 	var observed bool

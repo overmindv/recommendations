@@ -78,8 +78,12 @@ func Select(scope Scope, candidates []Candidate, budget int) (Selection, error) 
 	}
 	slices.SortFunc(ranked, compareCandidate)
 	result := Selection{
-		Tasks:    make([]Candidate, 0, MaxTasks),
-		StopRule: StopRule{PolicyVersion: PolicyVersion, MaxTasks: MaxTasks, BudgetMinutes: budget},
+		Tasks: make([]Candidate, 0, MaxTasks),
+		StopRule: StopRule{
+			PolicyVersion: PolicyVersion,
+			MaxTasks:      MaxTasks,
+			BudgetMinutes: budget,
+		},
 	}
 	var addedTasks, addedTopics [MaxTasks]string
 	part := target

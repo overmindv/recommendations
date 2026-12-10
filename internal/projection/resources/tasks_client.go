@@ -42,9 +42,11 @@ func NewTaskClient(address, token string) (*TaskClient, error) {
 	transport.MaxResponseHeaderBytes = 16 << 10
 
 	return &TaskClient{
-		base: base.JoinPath("v1", "internal", "resources"), token: token,
+		base:  base.JoinPath("v1", "internal", "resources"),
+		token: token,
 		http: &http.Client{
-			Transport: transport, Timeout: 6 * time.Second,
+			Transport:     transport,
+			Timeout:       6 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
@@ -87,9 +89,18 @@ func (e taskEnvelope) record() (Record, error) {
 		(!e.Removed && e.EventType != "task.resource.updated") {
 		return Record{}, errInvalidEvent
 	}
-	record := Record{ID: e.ID, Version: e.Version}
+	record := Record{
+		ID:      e.ID,
+		Version: e.Version,
+	}
 	if m := e.Metadata; m != nil {
-		record.Metadata = &Metadata{RevisionID: m.VersionID, Title: m.Title, Type: m.Type, Difficulty: m.Level, EstimatedMinutes: m.Minutes}
+		record.Metadata = &Metadata{
+			RevisionID:       m.VersionID,
+			Title:            m.Title,
+			Type:             m.Type,
+			Difficulty:       m.Level,
+			EstimatedMinutes: m.Minutes,
+		}
 		for _, topic := range m.Topics {
 			record.Metadata.Topics = append(record.Metadata.Topics, TopicWeight(topic))
 		}
@@ -117,7 +128,11 @@ func (c *TaskClient) Snapshot(ctx context.Context, watermark *int64, cursor stri
 	if wire.Watermark == nil || wire.Resources == nil || len(wire.Resources) > pageLimit {
 		return SnapshotPage{}, errInvalidPage
 	}
-	page := SnapshotPage{Watermark: *wire.Watermark, NextCursor: wire.Cursor, Records: make([]Record, 0, len(wire.Resources))}
+	page := SnapshotPage{
+		Watermark:  *wire.Watermark,
+		NextCursor: wire.Cursor,
+		Records:    make([]Record, 0, len(wire.Resources)),
+	}
 	for _, e := range wire.Resources {
 		record, err := e.record()
 		if err != nil {
@@ -149,7 +164,12 @@ func (c *TaskClient) Changes(ctx context.Context, watermark *int64, after int64)
 		(wire.More && *wire.Through >= *wire.Watermark) || (!wire.More && *wire.Through != *wire.Watermark) {
 		return ChangePage{}, errInvalidPage
 	}
-	page := ChangePage{Watermark: *wire.Watermark, Through: *wire.Through, More: wire.More, Events: make([]Event, 0, len(wire.Changes))}
+	page := ChangePage{
+		Watermark: *wire.Watermark,
+		Through:   *wire.Through,
+		More:      wire.More,
+		Events:    make([]Event, 0, len(wire.Changes)),
+	}
 	last := after
 	for _, e := range wire.Changes {
 		record, err := e.record()
@@ -160,7 +180,11 @@ func (c *TaskClient) Changes(ctx context.Context, watermark *int64, after int64)
 		if err != nil {
 			return ChangePage{}, errInvalidEvent
 		}
-		page.Events = append(page.Events, Event{ID: e.EventID, Fingerprint: sha256.Sum256(payload), Record: record})
+		page.Events = append(page.Events, Event{
+			ID:          e.EventID,
+			Fingerprint: sha256.Sum256(payload),
+			Record:      record,
+		})
 		last = record.Version
 	}
 	if page.More && (len(page.Events) == 0 || last != page.Through) {
@@ -205,9 +229,14 @@ func (c *TaskClient) available(ctx context.Context, keys []VersionKey, learner s
 	if err != nil {
 		return nil, err
 	}
-	input := taskAvailability{Resources: make([]taskVersionKey, 0, len(keys))}
+	input := taskAvailability{
+		Resources: make([]taskVersionKey, 0, len(keys)),
+	}
 	for _, key := range keys {
-		input.Resources = append(input.Resources, taskVersionKey{ID: key.ID, VersionID: key.RevisionID})
+		input.Resources = append(input.Resources, taskVersionKey{
+			ID:        key.ID,
+			VersionID: key.RevisionID,
+		})
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
@@ -225,7 +254,10 @@ func (c *TaskClient) available(ctx context.Context, keys []VersionKey, learner s
 		return nil, errInvalidPage
 	}
 	for _, key := range output.Resources {
-		if err := confirmedVersion(requested, VersionKey{ID: key.ID, RevisionID: key.VersionID}); err != nil {
+		if err := confirmedVersion(requested, VersionKey{
+			ID:         key.ID,
+			RevisionID: key.VersionID,
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -264,7 +296,10 @@ func (c *TaskClient) request(ctx context.Context, method, path string, query url
 }
 
 func decodeResourceJSON(in io.Reader, target any, max int64) error {
-	reader := &io.LimitedReader{R: in, N: max + 1}
+	reader := &io.LimitedReader{
+		R: in,
+		N: max + 1,
+	}
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

@@ -70,7 +70,11 @@ func Rank(request Request, policy Policy) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		current := scored{input: input, total: points.sum(), components: points}
+		current := scored{
+			input:      input,
+			total:      points.sum(),
+			components: points,
+		}
 		if !exists {
 			ranked = append(ranked, current)
 			positions[logical] = pos
@@ -91,13 +95,19 @@ func Rank(request Request, policy Policy) (Result, error) {
 
 	count := min(len(ranked), request.Limit)
 	result := Result{
-		Algorithm: AlgorithmVersion, Policy: policy, Filters: filters,
-		Items: make([]Ranked, count),
+		Algorithm: AlgorithmVersion,
+		Policy:    policy,
+		Filters:   filters,
+		Items:     make([]Ranked, count),
 	}
 	for i, item := range ranked[:count] {
 		row := request.Candidates[item.input]
 		result.Items[i] = Ranked{
-			ResourceKey: row.ResourceKey, TopicID: row.TopicID, Minutes: row.Minutes, Score: item.total, Components: item.components,
+			ResourceKey: row.ResourceKey,
+			TopicID:     row.TopicID,
+			Minutes:     row.Minutes,
+			Score:       item.total,
+			Components:  item.components,
 		}
 	}
 

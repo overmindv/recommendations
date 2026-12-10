@@ -82,7 +82,11 @@ func RegisterStudyPlans(router Router, token string, service StudyPlans) {
 			return
 		}
 		receipt, err := service.SubmitFeedback(r.Context(), r.Header.Get("X-User-ID"), r.PathValue("id"), studyplans.Feedback{
-			RequestID: keys[0], PlanVersion: input.PlanVersion, Action: input.Action, Ordinal: input.Ordinal, WeeklyMinutes: input.WeeklyMinutes,
+			RequestID:     keys[0],
+			PlanVersion:   input.PlanVersion,
+			Action:        input.Action,
+			Ordinal:       input.Ordinal,
+			WeeklyMinutes: input.WeeklyMinutes,
 		})
 		if err != nil {
 			respondStudyPlan(w, nil, err)
@@ -115,7 +119,9 @@ func RegisterStudyPlans(router Router, token string, service StudyPlans) {
 			studyplans.Generation{
 				RequestID: keys[0],
 				Expected: studyplans.Expected{
-					GoalVersion: input.GoalVersion, AvailabilityVersion: input.AvailabilityVersion, PlanVersion: *input.PlanVersion,
+					GoalVersion:         input.GoalVersion,
+					AvailabilityVersion: input.AvailabilityVersion,
+					PlanVersion:         *input.PlanVersion,
 				},
 			})
 		respondStudyPlan(w, view, err)

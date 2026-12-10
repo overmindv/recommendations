@@ -23,7 +23,10 @@ type StudySource struct {
 }
 
 func NewStudySource(eligibility *Eligibility, recent time.Duration) *StudySource {
-	return &StudySource{eligibility: eligibility, recent: recent}
+	return &StudySource{
+		eligibility: eligibility,
+		recent:      recent,
+	}
 }
 
 func (s *StudySource) StudyAlternativeAvailable(ctx context.Context, resource ranking.ResourceKey) bool {
@@ -44,7 +47,10 @@ func (s *StudySource) StudyAlternativeAvailable(ctx context.Context, resource ra
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	key := VersionKey{ID: resource.ID, RevisionID: resource.RevisionID}
+	key := VersionKey{
+		ID:         resource.ID,
+		RevisionID: resource.RevisionID,
+	}
 	confirmed, err := s.eligibility.check(ctx, owner.Available, []VersionKey{key})
 
 	return err == nil && confirmed[key]
@@ -160,7 +166,10 @@ func studyKeys(choices []studyCandidate) ([]VersionKey, []VersionKey) {
 func (s *StudySource) read(ctx context.Context, actor, goal string, topics []string) ([]studyCandidate, error) {
 	var result []studyCandidate
 	err := pgx.BeginTxFunc(ctx, s.eligibility.diagnostic.pool,
-		pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		pgx.TxOptions{
+			AccessMode: pgx.ReadOnly,
+			IsoLevel:   pgx.RepeatableRead,
+		}, func(tx pgx.Tx) error {
 			var now time.Time
 			var ready, active bool
 			resourceProjectionCheckpoints := table.ResourceProjectionCheckpoints.FromSchema("")
@@ -420,7 +429,11 @@ func scanStudyCandidate(row pgx.CollectableRow) (studyCandidate, error) {
 	if c.origin == Tasks {
 		kind = ranking.Practice
 	}
-	c.ResourceKey = ranking.ResourceKey{Kind: kind, ID: c.key.ID, RevisionID: c.key.RevisionID}
+	c.ResourceKey = ranking.ResourceKey{
+		Kind:       kind,
+		ID:         c.key.ID,
+		RevisionID: c.key.RevisionID,
+	}
 
 	return c, nil
 }
@@ -547,13 +560,19 @@ func readPinnedChecks(ctx context.Context, tx pgx.Tx, actor, goal string, topics
 	}
 
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (studyCandidate, error) {
-		c := studyCandidate{origin: Tasks}
+		c := studyCandidate{
+			origin: Tasks,
+		}
 		var projected bool
 		if err := row.Scan(&c.TopicID, &c.key.ID, &c.key.RevisionID, &c.Minutes, &c.ReviewExpiresAt,
 			&projected, &c.Difficulty, &c.Languages); err != nil {
 			return c, err
 		}
-		c.ResourceKey = ranking.ResourceKey{Kind: ranking.Practice, ID: c.key.ID, RevisionID: c.key.RevisionID}
+		c.ResourceKey = ranking.ResourceKey{
+			Kind:       ranking.Practice,
+			ID:         c.key.ID,
+			RevisionID: c.key.RevisionID,
+		}
 		c.IndependentCheck, c.DueReview = true, true
 		if !projected {
 			c.Minutes = 0

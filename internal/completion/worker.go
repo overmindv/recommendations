@@ -20,7 +20,10 @@ type Worker struct {
 }
 
 func NewWorker(pool *pgxpool.Pool, log *slog.Logger) *Worker {
-	return &Worker{pool: pool, log: log}
+	return &Worker{
+		pool: pool,
+		log:  log,
+	}
 }
 
 func (w *Worker) Run(ctx context.Context) error {

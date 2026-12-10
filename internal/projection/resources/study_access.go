@@ -23,8 +23,14 @@ func (s *StudySource) StudyStepAvailable(ctx context.Context, step ranking.Resou
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	key := VersionKey{ID: step.ID, RevisionID: step.RevisionID}
-	candidates, err := s.eligibility.verified(ctx, origin, []lookupKey{{VersionKey: key, TopicID: topic}}, false)
+	key := VersionKey{
+		ID:         step.ID,
+		RevisionID: step.RevisionID,
+	}
+	candidates, err := s.eligibility.verified(ctx, origin, []lookupKey{{
+		VersionKey: key,
+		TopicID:    topic,
+	}}, false)
 	if err != nil {
 		return false, err
 	}

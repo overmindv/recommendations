@@ -51,14 +51,20 @@ func NewPostgres(ctx context.Context, pool *pgxpool.Pool, policy Policy) (*Postg
 		return nil, ErrPolicyConflict
 	}
 
-	return &Postgres{pool: pool, policy: policy}, nil
+	return &Postgres{
+		pool:   pool,
+		policy: policy,
+	}, nil
 }
 
 func (p *Postgres) Get(ctx context.Context, actor, goal string) (Snapshot, error) {
 	if !planner.ValidID(actor) || !planner.ValidID(goal) {
 		return Snapshot{}, learnergoals.ErrInvalid
 	}
-	result := Snapshot{GoalID: goal, Policy: p.policy}
+	result := Snapshot{
+		GoalID: goal,
+		Policy: p.policy,
+	}
 	var raw []byte
 	learnerGoals := table.LearnerGoals.FromSchema("").AS("g")
 	masteryBaselines := table.MasteryBaselines.FromSchema("").AS("b")
@@ -95,7 +101,10 @@ func (p *Postgres) Refresh(ctx context.Context, actor, goal string, version int6
 	if version < 1 || !planner.ValidID(actor) || !planner.ValidID(goal) {
 		return Snapshot{}, learnergoals.ErrInvalid
 	}
-	snapshot := Snapshot{GoalID: goal, Policy: p.policy}
+	snapshot := Snapshot{
+		GoalID: goal,
+		Policy: p.policy,
+	}
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		var topics []string
 		learnerGoals := table.LearnerGoals.FromSchema("")

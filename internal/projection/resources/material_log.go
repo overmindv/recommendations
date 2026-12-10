@@ -55,7 +55,11 @@ func NewMaterialLog(topic string, opts ...kgo.Opt) (*MaterialLog, error) {
 		return nil, errKafkaUnavailable
 	}
 
-	return &MaterialLog{topic: topic, opts: append([]kgo.Opt(nil), opts...), info: info}, nil
+	return &MaterialLog{
+		topic: topic,
+		opts:  append([]kgo.Opt(nil), opts...),
+		info:  info,
+	}, nil
 }
 
 func (l *MaterialLog) Close() {
@@ -73,7 +77,10 @@ func (l *MaterialLog) Start(ctx context.Context) (KafkaPosition, error) {
 	l.boundsAt = time.Time{}
 	l.bounds = materialBounds{}
 
-	return KafkaPosition{TopicID: bounds.id, Offsets: bounds.end}, nil
+	return KafkaPosition{
+		TopicID: bounds.id,
+		Offsets: bounds.end,
+	}, nil
 }
 
 func (l *MaterialLog) Read(ctx context.Context, pos KafkaPosition) (KafkaPosition, []Event, error) {
@@ -112,7 +119,10 @@ func (l *MaterialLog) Read(ctx context.Context, pos KafkaPosition) (KafkaPositio
 			l.bounds.end[partition.Partition] = partition.HighWatermark
 		}
 	})
-	next := KafkaPosition{TopicID: pos.TopicID, Offsets: maps.Clone(pos.Offsets)}
+	next := KafkaPosition{
+		TopicID: pos.TopicID,
+		Offsets: maps.Clone(pos.Offsets),
+	}
 	var events []Event
 	for record := range fetches.RecordsAll() {
 		prior, known := next.Offsets[record.Partition]
@@ -211,7 +221,9 @@ func (l *MaterialLog) loadBounds(ctx context.Context) (materialBounds, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	request := kmsg.NewPtrMetadataRequest()
-	request.Topics = []kmsg.MetadataRequestTopic{{Topic: &l.topic}}
+	request.Topics = []kmsg.MetadataRequestTopic{{
+		Topic: &l.topic,
+	}}
 	response, err := request.RequestWith(ctx, l.info)
 	if err != nil || response == nil || len(response.Topics) != 1 {
 		return materialBounds{}, errKafkaUnavailable
@@ -242,7 +254,11 @@ func (l *MaterialLog) loadBounds(ctx context.Context) (materialBounds, error) {
 		}
 	}
 
-	return materialBounds{id: hex.EncodeToString(topic.TopicID[:]), start: start, end: end}, nil
+	return materialBounds{
+		id:    hex.EncodeToString(topic.TopicID[:]),
+		start: start,
+		end:   end,
+	}, nil
 }
 
 func (l *MaterialLog) offsets(ctx context.Context, partitions []int32, timestamp int64) (map[int32]int64, error) {

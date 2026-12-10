@@ -59,7 +59,10 @@ type materializedCTEs struct {
 // Materialized добавляет явный барьер PostgreSQL для именованных CTE.
 // Jet v2.15 умеет сериализовать AS и AS NOT MATERIALIZED, но не AS MATERIALIZED.
 func Materialized(stmt postgres.Statement, names ...string) postgres.Statement {
-	return materializedCTEs{Statement: stmt, names: names}
+	return materializedCTEs{
+		Statement: stmt,
+		names:     names,
+	}
 }
 
 func (m materializedCTEs) Sql() (string, []any) {

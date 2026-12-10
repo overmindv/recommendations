@@ -185,7 +185,10 @@ func (p *Postgres) LoadRebuild(ctx context.Context, job RebuildJob) (RebuildBase
 		if err := observeNextCheck(ctx, tx, job.Actor, &view); err != nil {
 			return err
 		}
-		base = RebuildBase{Source: source, Plan: view}
+		base = RebuildBase{
+			Source: source,
+			Plan:   view,
+		}
 
 		return nil
 	})

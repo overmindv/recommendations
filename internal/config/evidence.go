@@ -39,7 +39,11 @@ func loadEvidence(resources Resources) (Evidence, error) {
 		return Evidence{}, err
 	}
 
-	return Evidence{Enabled: true, ContentTopic: topic, KafkaOptions: options}, nil
+	return Evidence{
+		Enabled:      true,
+		ContentTopic: topic,
+		KafkaOptions: options,
+	}, nil
 }
 
 var kafkaTopicName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)

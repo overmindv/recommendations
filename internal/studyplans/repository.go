@@ -25,7 +25,9 @@ type Postgres struct {
 }
 
 func NewPostgres(pool *pgxpool.Pool) *Postgres {
-	return &Postgres{pool: pool}
+	return &Postgres{
+		pool: pool,
+	}
 }
 
 func (p Postgres) WithCompletionChecks() *Postgres {
@@ -34,7 +36,10 @@ func (p Postgres) WithCompletionChecks() *Postgres {
 	return &p
 }
 
-var readOnly = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+var readOnly = pgx.TxOptions{
+	IsoLevel:   pgx.RepeatableRead,
+	AccessMode: pgx.ReadOnly,
+}
 
 func (p *Postgres) Prepare(ctx context.Context, actor, goal string, input Generation) (Sources, *View, error) {
 	if !input.valid(actor, goal) {
@@ -233,7 +238,9 @@ func readSources(ctx context.Context, tx pgx.Tx, actor, goal string) (Sources, e
 }
 
 func scanSources(row pgx.Row, actor string) (Sources, error) {
-	s := Sources{actor: actor}
+	s := Sources{
+		actor: actor,
+	}
 	var preferences []byte
 	err := row.Scan(&s.GoalVersion, &s.AvailabilityVersion, &s.PlanVersion, &s.TargetTopics, &preferences, &s.Active,
 		&s.Budget.Timezone, &s.Budget.Deadline, &s.Budget.AvailableMinutes, &s.Budget.GoalMinutes, &s.Budget.ReservedMinutes,

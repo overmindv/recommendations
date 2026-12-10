@@ -78,8 +78,14 @@ func loadStudyPlans(cfg Config) (*StudyPlans, error) {
 			return nil, errors.New("study projection age must be a duration from 1m to 15m in whole seconds")
 		}
 	}
-	study := &StudyPlans{Ranking: policy, PolicySlot: slot, MetricsToken: metricsToken,
-		Recent: recent, CompletionEvents: completion, ProjectionMaxAge: maxAge}
+	study := &StudyPlans{
+		Ranking:          policy,
+		PolicySlot:       slot,
+		MetricsToken:     metricsToken,
+		Recent:           recent,
+		CompletionEvents: completion,
+		ProjectionMaxAge: maxAge,
+	}
 	if adaptive {
 		window, windowErr := time.ParseDuration(strings.TrimSpace(os.Getenv("RECOMMENDATIONS_STUDY_ADAPTATION_WINDOW")))
 		if windowErr != nil || window < time.Second || window > 5*time.Minute || window%time.Second != 0 {

@@ -16,7 +16,9 @@ type Guidance struct {
 
 func studyGuidance(template string, evidence []mastery.Topic) Guidance {
 	guide := Guidance{
-		Basis: "template", TemplateVersion: learnergoals.StudyTemplateVersion(template), RecommendDiagnostic: true,
+		Basis:               "template",
+		TemplateVersion:     learnergoals.StudyTemplateVersion(template),
+		RecommendDiagnostic: true,
 	}
 	for _, topic := range evidence {
 		if topic.Uncertainty == sufficientEvidence && topic.ScoreBPS != nil {

@@ -27,7 +27,10 @@ type GoalValidator func(context.Context, Input) error
 var _ Store = (*Postgres)(nil)
 
 func NewPostgres(pool *pgxpool.Pool) *Postgres {
-	return &Postgres{pool: pool, now: time.Now}
+	return &Postgres{
+		pool: pool,
+		now:  time.Now,
+	}
 }
 
 func NewValidatedPostgres(pool *pgxpool.Pool, validate GoalValidator) *Postgres {
@@ -182,7 +185,11 @@ func (p *Postgres) SaveAvailability(ctx context.Context, actor string, write Wri
 	if in.validate() != nil || write.ExpectedVersion < 0 {
 		return Availability{}, ErrInvalid
 	}
-	cmd := command{Operation: "availability", Version: write.ExpectedVersion, Body: in}
+	cmd := command{
+		Operation: "availability",
+		Version:   write.ExpectedVersion,
+		Body:      in,
+	}
 
 	return executeWrite(ctx, p, actor, write.RequestID, cmd, nil, func(tx pgx.Tx, _ time.Time) (Availability, error) {
 		existing, err := readAvailability(ctx, tx, actor)
@@ -244,7 +251,10 @@ func (p *Postgres) Create(ctx context.Context, actor, requestID string, in Input
 	if err != nil {
 		return Goal{}, err
 	}
-	cmd := command{Operation: "create", Body: normalized}
+	cmd := command{
+		Operation: "create",
+		Body:      normalized,
+	}
 
 	return executeWrite(ctx, p, actor, requestID, cmd, p.validateGoal(normalized), func(tx pgx.Tx, now time.Time) (Goal, error) {
 		availability, err := readAvailability(ctx, tx, actor)
@@ -308,7 +318,12 @@ func (p *Postgres) Update(ctx context.Context, actor, id string, write Write, in
 	if err != nil || !planner.ValidID(id) || write.ExpectedVersion < 1 {
 		return Goal{}, ErrInvalid
 	}
-	cmd := command{Operation: updateOperation, GoalID: id, Version: write.ExpectedVersion, Body: normalized}
+	cmd := command{
+		Operation: updateOperation,
+		GoalID:    id,
+		Version:   write.ExpectedVersion,
+		Body:      normalized,
+	}
 
 	return executeWrite(ctx, p, actor, write.RequestID, cmd, p.validateGoal(normalized), func(tx pgx.Tx, now time.Time) (Goal, error) {
 		old, err := readGoal(ctx, tx, actor, id)
@@ -382,7 +397,11 @@ func (p *Postgres) Delete(ctx context.Context, actor, id string, write Write) er
 	if !planner.ValidID(id) || write.ExpectedVersion < 1 {
 		return ErrInvalid
 	}
-	cmd := command{Operation: deleteOperation, GoalID: id, Version: write.ExpectedVersion}
+	cmd := command{
+		Operation: deleteOperation,
+		GoalID:    id,
+		Version:   write.ExpectedVersion,
+	}
 	_, err := executeWrite(ctx, p, actor, write.RequestID, cmd, nil, func(tx pgx.Tx, _ time.Time) (struct{}, error) {
 		learnerGoals := table.LearnerGoals.FromSchema("")
 		stmt := learnerGoals.DELETE().

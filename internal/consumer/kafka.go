@@ -44,7 +44,12 @@ func NewWorker(store *Postgres, contentTopic string, log *slog.Logger, options .
 		kgo.FetchIsolationLevel(kgo.ReadCommitted()),
 		kgo.FetchMaxBytes(1<<20), kgo.FetchMaxPartitionBytes(64<<10), kgo.MaxConcurrentFetches(2))
 
-	return &Worker{store: store, contentTopic: contentTopic, opts: opts, log: log}
+	return &Worker{
+		store:        store,
+		contentTopic: contentTopic,
+		opts:         opts,
+		log:          log,
+	}
 }
 
 func (w *Worker) WithMetrics(metrics *observability.Study) *Worker {

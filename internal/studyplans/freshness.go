@@ -72,12 +72,16 @@ func readFreshness(ctx context.Context, q freshnessQuery, maxAge time.Duration) 
 }
 
 func scanFreshness(row pgx.Row, maxAge time.Duration) (Freshness, error) {
-	value := Freshness{Status: staleCatalog}
+	value := Freshness{
+		Status: staleCatalog,
+	}
 	var checked time.Time
 	var ready bool
 	err := row.Scan(&checked, &value.EntitiesAt, &value.TasksAt, &value.ContentAt, &ready)
 	if err != nil {
-		return Freshness{Status: unavailableCatalog}, err
+		return Freshness{
+			Status: unavailableCatalog,
+		}, err
 	}
 	checked = checked.UTC()
 	value.CheckedAt = &checked

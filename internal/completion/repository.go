@@ -56,7 +56,10 @@ func reconcile(ctx context.Context, tx pgx.Tx, learner string, now time.Time) er
 			evidence = &read
 		}
 		if plan.verified(*evidence, required) {
-			eligible[plan.goal] = append(eligible[plan.goal], eligiblePlan{current: plan.current, basis: plan.basis})
+			eligible[plan.goal] = append(eligible[plan.goal], eligiblePlan{
+				current: plan.current,
+				basis:   plan.basis,
+			})
 		}
 	}
 	var changes []transition
@@ -71,13 +74,22 @@ func reconcile(ctx context.Context, tx pgx.Tx, learner string, now time.Time) er
 			return err
 		}
 		changes = append(changes, change)
-		states[state.goal] = savedState{State: State{Version: change.event.AggregateVersion}, goal: state.goal}
+		states[state.goal] = savedState{
+			State: State{
+				Version: change.event.AggregateVersion,
+			},
+			goal: state.goal,
+		}
 	}
 	for _, plan := range plans {
 		if !plan.current || states[plan.goal].Verified || !slices.ContainsFunc(eligible[plan.goal], func(p eligiblePlan) bool { return p.current }) {
 			continue
 		}
-		state := savedState{State: states[plan.goal].State, goal: plan.goal, basis: plan.basis}
+		state := savedState{
+			State: states[plan.goal].State,
+			goal:  plan.goal,
+			basis: plan.basis,
+		}
 		change, err := makeTransition(state, learner, true, now)
 		if err != nil {
 			return err
@@ -156,23 +168,35 @@ func makeTransition(state savedState, learner string, verified bool, now time.Ti
 	if err != nil || kind == "" {
 		return transition{}, goalcompletion.ErrInvalid
 	}
-	id := pgtype.UUID{Valid: true}
+	id := pgtype.UUID{
+		Valid: true,
+	}
 	if _, err := rand.Read(id.Bytes[:]); err != nil {
 		return transition{}, err
 	}
 	id.Bytes[6] = id.Bytes[6]&0x0f | 0x40
 	id.Bytes[8] = id.Bytes[8]&0x3f | 0x80
 	event := goalcompletion.Event{
-		EventID: id.String(), Type: kind, SchemaVersion: goalcompletion.SchemaVersion,
-		AggregateID: state.goal, AggregateVersion: next.Version, OccurredAt: now.UTC(),
+		EventID:          id.String(),
+		Type:             kind,
+		SchemaVersion:    goalcompletion.SchemaVersion,
+		AggregateID:      state.goal,
+		AggregateVersion: next.Version,
+		OccurredAt:       now.UTC(),
 		Payload: goalcompletion.Payload{
-			LearnerID: learner, BusinessAwardKey: goalcompletion.BusinessAwardKey(state.goal),
-			CompletionVersion: next.Version, GoalVersion: state.goalVersion, PlanVersion: state.planVersion,
-			TargetTopicIDs: state.topics,
+			LearnerID:         learner,
+			BusinessAwardKey:  goalcompletion.BusinessAwardKey(state.goal),
+			CompletionVersion: next.Version,
+			GoalVersion:       state.goalVersion,
+			PlanVersion:       state.planVersion,
+			TargetTopicIDs:    state.topics,
 		},
 	}
 
-	return transition{from: state.Version, event: event}, event.Validate()
+	return transition{
+		from:  state.Version,
+		event: event,
+	}, event.Validate()
 }
 
 func storeTransitions(ctx context.Context, tx pgx.Tx, changes []transition) error {

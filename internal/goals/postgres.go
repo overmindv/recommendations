@@ -13,9 +13,15 @@ import (
 	"github.com/overmindv/recommendations/internal/adapter/postgres/generated/table"
 )
 
-type Postgres struct{ pool *pgxpool.Pool }
+type Postgres struct {
+	pool *pgxpool.Pool
+}
 
-func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
+func NewPostgres(pool *pgxpool.Pool) *Postgres {
+	return &Postgres{
+		pool: pool,
+	}
+}
 
 func (p *Postgres) Get(ctx context.Context, userID string) (Goal, error) {
 	var goal Goal

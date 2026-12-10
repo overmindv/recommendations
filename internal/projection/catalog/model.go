@@ -78,7 +78,11 @@ type rejected struct {
 
 func (r *rejected) Error() string { return "catalog graph quarantined: " + r.reason }
 
-func invalid(reason string) *rejected { return &rejected{reason: reason} }
+func invalid(reason string) *rejected {
+	return &rejected{
+		reason: reason,
+	}
+}
 
 func (r Record) validate() error {
 	if !planner.ValidID(r.TopicID) {
