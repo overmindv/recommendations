@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	LearningPlanVersion     = "learning-plan-v1"
+	LearningPlanVersion     = "learning-plan-v2"
 	MaxLearningItems        = 128
 	maxLearningTargetTopics = 16
 )
