@@ -126,3 +126,23 @@ func TestMaterialEvidenceDoesNotClaimKnowledge(t *testing.T) {
 		t.Fatal("unverified Content evidence promoted to a task outcome")
 	}
 }
+
+func TestOutcomeEnvelopeAcceptsOptionalScoringDifficulty(t *testing.T) {
+	t.Parallel()
+
+	wire := outcomeFixture(fixtureNamespace, 1, 2, 3, 4)
+	record := evidenceRecord(t, TasksTopic, wire.AggregateID, 3, wire)
+	if got := decodeMessage(record, activity.DefaultLearningTopic); got.reject != "" {
+		t.Fatal("старое событие без сложности отклонено")
+	}
+
+	record.Value = []byte(strings.Replace(string(record.Value), `"topic_ids":`, `"difficulty":"hard","topic_ids":`, 1))
+	if got := decodeMessage(record, activity.DefaultLearningTopic); got.reject != "" {
+		t.Fatal("событие со сложностью версии отклонено")
+	}
+
+	record.Value = []byte(strings.Replace(string(record.Value), `"difficulty":"hard"`, `"difficulty":"unknown"`, 1))
+	if got := decodeMessage(record, activity.DefaultLearningTopic); got.reject != invalidEvent {
+		t.Fatal("неизвестная сложность принята")
+	}
+}
