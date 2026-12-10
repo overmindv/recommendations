@@ -308,7 +308,7 @@ func (p *Postgres) Update(ctx context.Context, actor, id string, write Write, in
 	if err != nil || !planner.ValidID(id) || write.ExpectedVersion < 1 {
 		return Goal{}, ErrInvalid
 	}
-	cmd := command{Operation: "update", GoalID: id, Version: write.ExpectedVersion, Body: normalized}
+	cmd := command{Operation: updateOperation, GoalID: id, Version: write.ExpectedVersion, Body: normalized}
 
 	return executeWrite(ctx, p, actor, write.RequestID, cmd, p.validateGoal(normalized), func(tx pgx.Tx, now time.Time) (Goal, error) {
 		old, err := readGoal(ctx, tx, actor, id)
@@ -382,7 +382,7 @@ func (p *Postgres) Delete(ctx context.Context, actor, id string, write Write) er
 	if !planner.ValidID(id) || write.ExpectedVersion < 1 {
 		return ErrInvalid
 	}
-	cmd := command{Operation: "delete", GoalID: id, Version: write.ExpectedVersion}
+	cmd := command{Operation: deleteOperation, GoalID: id, Version: write.ExpectedVersion}
 	_, err := executeWrite(ctx, p, actor, write.RequestID, cmd, nil, func(tx pgx.Tx, _ time.Time) (struct{}, error) {
 		learnerGoals := table.LearnerGoals.FromSchema("")
 		stmt := learnerGoals.DELETE().

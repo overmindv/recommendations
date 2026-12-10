@@ -25,7 +25,7 @@ func RegisterVerifiedSavedPlans(router Router, token string, store savedplans.St
 		want := sha256.Sum256([]byte(token))
 		got := sha256.Sum256([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
 		if token == "" || len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || subtle.ConstantTimeCompare(want[:], got[:]) != 1 {
-			writeJSON(w, 403, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, 403, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}
@@ -33,17 +33,17 @@ func RegisterVerifiedSavedPlans(router Router, token string, store savedplans.St
 		id := r.PathValue("id")
 		op := r.PathValue("op")
 		if len(r.Header.Values("X-User-ID")) > 1 || (actor != "" && !planner.ValidID(actor)) || (id != "" && !planner.ValidID(id)) {
-			writeJSON(w, 400, publicError{codeInvalidArgument, "Invalid input"})
+			writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 			return
 		}
 		if actor == "" && (r.Method != http.MethodGet || id == "") {
-			writeJSON(w, 403, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, 403, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}
 		if store == nil {
-			writeJSON(w, 503, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+			writeJSON(w, 503, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 			return
 		}
@@ -62,13 +62,13 @@ func RegisterVerifiedSavedPlans(router Router, token string, store savedplans.St
 			var in savedplans.Input
 			var extra any
 			if d.Decode(&in) != nil || d.Decode(&extra) != io.EOF {
-				writeJSON(w, 400, publicError{codeInvalidArgument, "Invalid input"})
+				writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 				return
 			}
 			if id == "" || op == cloneOperation {
 				if !planner.ValidID(in.ID) {
-					writeJSON(w, 400, publicError{codeInvalidArgument, "Invalid input"})
+					writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 					return
 				}
@@ -87,10 +87,10 @@ func RegisterVerifiedSavedPlans(router Router, token string, store savedplans.St
 			}
 		}
 		if err != nil {
-			code, status := "SERVICE_UNAVAILABLE", 503
+			code, status := codeServiceUnavailable, 503
 			switch {
 			case errors.Is(err, savedplans.ErrNotFound):
-				code, status = "NOT_FOUND", 404
+				code, status = codeNotFound, 404
 			case errors.Is(err, savedplans.ErrConflict):
 				code, status = "CONFLICT", 409
 			case errors.Is(err, savedplans.ErrInvalid):
@@ -122,7 +122,7 @@ func verifySavedInput(w http.ResponseWriter, r *http.Request, catalog ResourceCa
 	if catalog == nil {
 		for _, m := range in.Document.Materials {
 			if materialref.Owned(m.ID) {
-				writeJSON(w, 400, publicError{"INVALID_ARGUMENT", "Invalid input"})
+				writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 				return false
 			}
@@ -131,13 +131,13 @@ func verifySavedInput(w http.ResponseWriter, r *http.Request, catalog ResourceCa
 		return true
 	}
 	if err := savedplans.Validate(in.Document); err != nil {
-		writeJSON(w, 400, publicError{"INVALID_ARGUMENT", "Invalid input"})
+		writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 		return false
 	}
 	verified, err := filterSavedDocument(r.Context(), catalog, in.Document, true)
 	if err != nil {
-		writeJSON(w, 503, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+		writeJSON(w, 503, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 		return false
 	}

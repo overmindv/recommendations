@@ -85,7 +85,7 @@ func ForStep(item planner.StudyItem, evidence *mastery.Topic) Step {
 	}
 	for i := range step.Reasons {
 		step.Reasons[i].Message = stepMessage(step.Reasons[i])
-		if step.Reasons[i].Code == LimitedEvidence && summary.Uncertainty == "not_recorded" {
+		if step.Reasons[i].Code == LimitedEvidence && summary.Uncertainty == notRecordedReason {
 			step.Reasons[i].Message = "Для этой версии плана сводка оценок не сохранена."
 		}
 	}
@@ -122,7 +122,7 @@ func evidenceFor(id string, topic *mastery.Topic) Evidence {
 	if !planner.ValidID(id) {
 		id = ""
 	}
-	out := Evidence{TopicID: id, Uncertainty: "not_recorded"}
+	out := Evidence{TopicID: id, Uncertainty: notRecordedReason}
 	if id == "" || topic == nil || topic.ID != id {
 		return out
 	}
@@ -137,7 +137,7 @@ func evidenceFor(id string, topic *mastery.Topic) Evidence {
 	}
 	if topic.SampleCount < 1 || topic.SampleCount > 512 || topic.ScoreBPS == nil || *topic.ScoreBPS < 0 || *topic.ScoreBPS > 10000 ||
 		topic.LastEvidenceAt == nil || topic.LastEvidenceAt.IsZero() {
-		return Evidence{TopicID: id, Uncertainty: "not_recorded"}
+		return Evidence{TopicID: id, Uncertainty: notRecordedReason}
 	}
 	out.SampleCount = topic.SampleCount
 	out.ScoreBPS = new(*topic.ScoreBPS)

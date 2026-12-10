@@ -96,7 +96,7 @@ func executeWrite[T any](ctx context.Context, store *Postgres, actor, requestID 
 		if writeErr != nil {
 			return writeErr
 		}
-		if store.completionChecks && (cmd.Operation == "update" || cmd.Operation == "delete") {
+		if store.completionChecks && (cmd.Operation == updateOperation || cmd.Operation == deleteOperation) {
 			if scheduleErr := completionqueue.Request(ctx, tx, []string{actor}); scheduleErr != nil {
 				return scheduleErr
 			}

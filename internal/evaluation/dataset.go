@@ -307,7 +307,7 @@ func (c catalog) validateScenario(row scenario) error {
 	gapTopics := make(map[string]bool, len(row.Expect.Gaps))
 	for _, gap := range row.Expect.Gaps {
 		if !scope[gap.Topic] || gapTopics[gap.Topic] || slices.Contains(row.Expect.Checks, gap.Topic) ||
-			!slices.Contains([]string{"missing_resource", "prerequisite", "time_budget", "plan_limit"}, gap.Reason) {
+			!slices.Contains([]string{missingResourceIssue, prerequisiteIssue, timeBudgetIssue, planLimitIssue}, gap.Reason) {
 			return errors.New("invalid expected gap")
 		}
 		gapTopics[gap.Topic] = true

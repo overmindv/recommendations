@@ -36,12 +36,12 @@ func RegisterOnboarding(router Router, token string, store learnergoals.Store) {
 			w.Header().Set("Cache-Control", noStoreCache)
 			w.Header().Set("Content-Type", jsonContentType)
 			if !authorized(r, token, expected) {
-				writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+				writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 				return
 			}
 			if requiresStore && store == nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
@@ -208,7 +208,7 @@ func onboardingWrite(w http.ResponseWriter, r *http.Request, minVersion int64) (
 func decodeOnboarding(w http.ResponseWriter, r *http.Request, value any) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != jsonContentType || len(r.Header.Values("Content-Type")) != 1 {
-		writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, "Expected application/json"})
+		writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, expectedJSONMessage})
 
 		return false
 	}
@@ -225,7 +225,7 @@ func decodeOnboarding(w http.ResponseWriter, r *http.Request, value any) bool {
 	}
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		writeJSON(w, http.StatusRequestEntityTooLarge, publicError{codeInvalidArgument, "Request too large"})
+		writeJSON(w, http.StatusRequestEntityTooLarge, publicError{codeInvalidArgument, requestTooLargeMessage})
 	} else {
 		writeOnboardingError(w, learnergoals.ErrInvalid)
 	}
@@ -238,11 +238,11 @@ func writeOnboardingError(w http.ResponseWriter, err error) {
 	var response publicError
 	switch {
 	case errors.Is(err, learnergoals.ErrDeadline):
-		status, response = http.StatusUnprocessableEntity, publicError{"INFEASIBLE_GOAL", "Goal deadline has passed"}
+		status, response = http.StatusUnprocessableEntity, publicError{codeInfeasibleGoal, "Goal deadline has passed"}
 	case errors.Is(err, learnergoals.ErrBudget):
-		status, response = http.StatusUnprocessableEntity, publicError{"INFEASIBLE_GOAL", "Goals exceed the weekly budget"}
+		status, response = http.StatusUnprocessableEntity, publicError{codeInfeasibleGoal, "Goals exceed the weekly budget"}
 	case errors.Is(err, topiccatalog.ErrTopicUnavailable):
-		status, response = http.StatusUnprocessableEntity, publicError{"UNKNOWN_TOPIC", "A target topic is unavailable"}
+		status, response = http.StatusUnprocessableEntity, publicError{codeUnknownTopic, targetTopicUnavailableMessage}
 	case errors.Is(err, learnergoals.ErrUnknownTemplate):
 		status, response = http.StatusUnprocessableEntity, publicError{"UNKNOWN_TEMPLATE", "Goal template is unavailable"}
 	case errors.Is(err, learnergoals.ErrInvalid):
@@ -250,17 +250,17 @@ func writeOnboardingError(w http.ResponseWriter, err error) {
 	case errors.Is(err, learnergoals.ErrNoAvailability):
 		status, response = http.StatusConflict, publicError{"PROFILE_REQUIRED", "Set availability before creating a goal"}
 	case errors.Is(err, learnergoals.ErrNotFound):
-		status, response = http.StatusNotFound, publicError{"NOT_FOUND", "Not found"}
+		status, response = http.StatusNotFound, publicError{codeNotFound, notFoundMessage}
 	case errors.Is(err, learnergoals.ErrConflict):
-		status, response = http.StatusConflict, publicError{"VERSION_CONFLICT", "Version changed"}
+		status, response = http.StatusConflict, publicError{codeVersionConflict, "Version changed"}
 	case errors.Is(err, learnergoals.ErrRequestUsed):
-		status, response = http.StatusConflict, publicError{"IDEMPOTENCY_CONFLICT", "Key already used"}
+		status, response = http.StatusConflict, publicError{codeIdempotencyConflict, keyAlreadyUsedMessage}
 	case errors.Is(err, learnergoals.ErrGoalLimit):
 		status, response = http.StatusConflict, publicError{"GOAL_LIMIT", "Goal limit reached"}
 	case errors.Is(err, learnergoals.ErrRequestLimit):
-		status, response = http.StatusTooManyRequests, publicError{"WRITE_LIMIT", "Write limit reached"}
+		status, response = http.StatusTooManyRequests, publicError{codeWriteLimit, msgWriteLimit}
 	default:
-		status, response = http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"}
+		status, response = http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage}
 	}
 	writeJSON(w, status, response)
 }

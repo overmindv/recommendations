@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -129,7 +130,12 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 	go func() { exited <- cmd.Wait() }()
 	defer func() {
 		_ = cmd.Process.Kill()
-		<-exited
+		if err := <-exited; err != nil {
+			var exitError *exec.ExitError
+			if !errors.As(err, &exitError) {
+				t.Errorf("wait for recommendations server: %v", err)
+			}
+		}
 	}()
 	client := &http.Client{Timeout: 5 * time.Second}
 	call := func(method, path string, input any) (int, []byte, error) {

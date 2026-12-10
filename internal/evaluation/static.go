@@ -34,12 +34,12 @@ func staticPlan(ctx context.Context, s snapshot, units []unit) (planner.Learning
 			}
 		}
 		if len(blocked) > 0 {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: "prerequisite", BlockedBy: blocked})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: prerequisiteIssue, BlockedBy: blocked})
 
 			continue
 		}
 		if count+len(row.Sequence) > planner.MaxLearningItems {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: "plan_limit"})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, planner.UnmetOutcome{TopicID: topicID, Reason: planLimitIssue})
 
 			continue
 		}
@@ -59,13 +59,13 @@ func staticPlan(ctx context.Context, s snapshot, units []unit) (planner.Learning
 func placeUnit(weeks []planner.LearningWeek, cursor int, s snapshot, topic string, sequence, guards []string) (int, *planner.UnmetOutcome, int) {
 	stages := [...]planner.StudyStage{planner.StudyTheory, planner.StudyPractice, planner.StudyCheck}
 	if len(sequence) != len(stages) {
-		return 0, &planner.UnmetOutcome{TopicID: topic, Reason: "missing_resource"}, 0
+		return 0, &planner.UnmetOutcome{TopicID: topic, Reason: missingResourceIssue}, 0
 	}
 	var choices [len(stages)]candidate
 	for i, stage := range stages {
 		entry, ok := s.byName[sequence[i]]
 		if !ok || !s.admissible(entry) {
-			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: stage, Reason: "missing_resource"}, 0
+			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: stage, Reason: missingResourceIssue}, 0
 		}
 		choices[i] = entry
 	}
@@ -84,7 +84,7 @@ func placeUnit(weeks []planner.LearningWeek, cursor int, s snapshot, topic strin
 				prior.week.PlannedMinutes -= prior.entry.item.Minutes
 			}
 
-			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: entry.spec.Stage, Reason: "time_budget"}, 0
+			return 0, &planner.UnmetOutcome{TopicID: topic, Stage: entry.spec.Stage, Reason: timeBudgetIssue}, 0
 		}
 		week := &weeks[cursor]
 		week.PlannedMinutes += entry.item.Minutes

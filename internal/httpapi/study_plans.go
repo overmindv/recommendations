@@ -32,12 +32,12 @@ func RegisterStudyPlans(router Router, token string, service StudyPlans) {
 			w.Header().Set("Cache-Control", noStoreCache)
 			w.Header().Set("Content-Type", jsonContentType)
 			if !authorized(r, token, expected) {
-				writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+				writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 				return
 			}
 			if service == nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
@@ -150,17 +150,17 @@ func respondStudyPlan(w http.ResponseWriter, view any, err error) {
 	case err == nil:
 		writeJSON(w, http.StatusOK, view)
 	case errors.Is(err, studyplans.ErrInvalid):
-		writeJSON(w, http.StatusBadRequest, publicError{"INVALID_ARGUMENT", "Invalid study plan request"})
+		writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid study plan request"})
 	case errors.Is(err, studyplans.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, publicError{"NOT_FOUND", "Not found"})
+		writeJSON(w, http.StatusNotFound, publicError{codeNotFound, notFoundMessage})
 	case errors.Is(err, studyplans.ErrConflict):
-		writeJSON(w, http.StatusConflict, publicError{"VERSION_CONFLICT", "Plan inputs changed"})
+		writeJSON(w, http.StatusConflict, publicError{codeVersionConflict, "Plan inputs changed"})
 	case errors.Is(err, studyplans.ErrRequestUsed):
-		writeJSON(w, http.StatusConflict, publicError{"IDEMPOTENCY_CONFLICT", "Key already used"})
+		writeJSON(w, http.StatusConflict, publicError{codeIdempotencyConflict, keyAlreadyUsedMessage})
 	case errors.Is(err, studyplans.ErrStepBlocked):
 		writeJSON(w, http.StatusConflict, publicError{"STEP_BLOCKED", "Step is not actionable"})
 	case errors.Is(err, studyplans.ErrResourceUnavailable):
-		writeJSON(w, http.StatusConflict, publicError{"RESOURCE_UNAVAILABLE", "Step resource is not available"})
+		writeJSON(w, http.StatusConflict, publicError{codeResourceUnavailable, "Step resource is not available"})
 	case errors.Is(err, studyplans.ErrPending):
 		writeJSON(w, http.StatusConflict, publicError{"GRADE_PENDING", "Independent grade is not available"})
 	case errors.Is(err, studyplans.ErrLimit):
@@ -168,8 +168,8 @@ func respondStudyPlan(w http.ResponseWriter, view any, err error) {
 	case errors.Is(err, studyplans.ErrBudget):
 		writeJSON(w, http.StatusConflict, publicError{"BUDGET_EXCEEDED", "Weekly allocations exceed available minutes"})
 	case errors.Is(err, studyplans.ErrFeedbackLimit):
-		writeJSON(w, http.StatusTooManyRequests, publicError{"WRITE_LIMIT", "Write limit reached"})
+		writeJSON(w, http.StatusTooManyRequests, publicError{codeWriteLimit, msgWriteLimit})
 	default:
-		writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 	}
 }

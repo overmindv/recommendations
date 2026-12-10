@@ -30,16 +30,16 @@ func NewGoalHandler(token string, store goals.Store) http.Handler {
 		case http.MethodGet:
 			goal, err := store.Get(r.Context(), userID)
 			if errors.Is(err, goals.ErrNotFound) {
-				writeJSON(w, http.StatusNotFound, publicError{"NOT_FOUND", "Not found"})
+				writeJSON(w, http.StatusNotFound, publicError{codeNotFound, notFoundMessage})
 			} else if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 			} else {
 				writeJSON(w, http.StatusOK, goal)
 			}
 		case http.MethodPut:
 			mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || mediaType != jsonContentType {
-				writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, "Expected application/json"})
+				writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, expectedJSONMessage})
 
 				return
 			}
@@ -66,14 +66,14 @@ func NewGoalHandler(token string, store goals.Store) http.Handler {
 			}
 			goal, err := store.Save(r.Context(), userID, input)
 			if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
 			writeJSON(w, http.StatusOK, goal)
 		case http.MethodDelete:
 			if err := store.Delete(r.Context(), userID); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
@@ -87,12 +87,12 @@ func NewGoalHandler(token string, store goals.Store) http.Handler {
 		w.Header().Set("Cache-Control", noStoreCache)
 		w.Header().Set("Content-Type", jsonContentType)
 		if !authorized(r, token, expected) {
-			writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}
 		if store == nil {
-			writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+			writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 			return
 		}

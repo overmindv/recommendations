@@ -44,7 +44,7 @@ func auditPlan(s snapshot, plan planner.LearningPlan) planStats {
 		out.AvailableMinutes += week.CapacityMinutes
 	}
 	if plan.Timezone != s.calendar.Timezone || plan.WeeklyMinutes != s.calendar.WeeklyMinutes || len(plan.Weeks) != len(s.calendar.Weeks) {
-		out.Violations = append(out.Violations, violation{Code: "calendar_mismatch"})
+		out.Violations = append(out.Violations, violation{Code: calendarMismatchIssue})
 	}
 	seen := make(map[string]bool)
 	scheduled := make(map[string]bool)
@@ -125,14 +125,14 @@ func auditPlan(s snapshot, plan planner.LearningPlan) planStats {
 		}
 		out.PlannedMinutes += minutes
 		if i >= len(s.calendar.Weeks) || week.StudyWeek != s.calendar.Weeks[i] {
-			out.Violations = append(out.Violations, violation{Code: "calendar_mismatch"})
+			out.Violations = append(out.Violations, violation{Code: calendarMismatchIssue})
 		}
 		if week.PlannedMinutes != minutes || (i < len(s.calendar.Weeks) && minutes > s.calendar.Weeks[i].CapacityMinutes) {
 			out.Violations = append(out.Violations, violation{Code: "budget_exceeded"})
 		}
 	}
 	if step > planner.MaxLearningItems {
-		out.Violations = append(out.Violations, violation{Code: "plan_limit"})
+		out.Violations = append(out.Violations, violation{Code: planLimitIssue})
 	}
 	for _, id := range s.request.TargetTopicIDs {
 		if out.checks[s.aliases[id]] || s.known(id, s.request.Ranking.TargetBPS) {

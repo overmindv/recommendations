@@ -17,12 +17,12 @@ func RegisterMastery(router Router, token string, store *mastery.Postgres) {
 			w.Header().Set("Cache-Control", noStoreCache)
 			w.Header().Set("Content-Type", jsonContentType)
 			if !authorized(r, token, expected) {
-				writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+				writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 				return
 			}
 			if store == nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}

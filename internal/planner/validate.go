@@ -111,7 +111,7 @@ func difficulty(value string) int {
 	switch value {
 	case difficultyEasy:
 		return 1
-	case "medium":
+	case mediumPriority:
 		return 2
 	case difficultyHard:
 		return 3

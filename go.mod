@@ -1,6 +1,6 @@
 module github.com/overmindv/recommendations
 
-go 1.26.11
+go 1.27.4
 
 require (
 	github.com/go-jet/jet/v2 v2.15.0

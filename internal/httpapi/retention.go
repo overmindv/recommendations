@@ -18,12 +18,12 @@ func RegisterRetention(router Router, token string, service *mastery.Retention) 
 			w.Header().Set("Cache-Control", noStoreCache)
 			w.Header().Set("Content-Type", jsonContentType)
 			if !authorized(r, token, expected) {
-				writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+				writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 				return
 			}
 			if service == nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
@@ -55,7 +55,7 @@ func respondRetention(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, mastery.ErrReviewNotDue):
 		writeJSON(w, http.StatusConflict, publicError{"REVIEW_NOT_DUE", "Review is not due"})
 	case errors.Is(err, mastery.ErrReviewCatalog):
-		writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 	default:
 		writeOnboardingError(w, err)
 	}

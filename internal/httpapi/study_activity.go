@@ -33,7 +33,7 @@ func RegisterStudyActivity(router Router, token string, store ActivityStore) {
 		w.Header().Set("Cache-Control", noStoreCache)
 		w.Header().Set("Content-Type", jsonContentType)
 		if !authorized(r, token, expected) {
-			writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}
@@ -47,17 +47,17 @@ func RegisterStudyActivity(router Router, token string, store ActivityStore) {
 }
 
 func writeActivityError(w http.ResponseWriter, err error) {
-	status, response := http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"}
+	status, response := http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage}
 	switch {
 	case errors.Is(err, studyactivity.ErrInvalid):
 		status, response = http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid study activity"}
 	case errors.Is(err, studyactivity.ErrConflict):
-		status, response = http.StatusConflict, publicError{"IDEMPOTENCY_CONFLICT", "Key already used"}
+		status, response = http.StatusConflict, publicError{codeIdempotencyConflict, keyAlreadyUsedMessage}
 	case errors.Is(err, studyactivity.ErrRate):
 		w.Header().Set("Retry-After", "5")
-		status, response = http.StatusTooManyRequests, publicError{"WRITE_LIMIT", "Write limit reached"}
+		status, response = http.StatusTooManyRequests, publicError{codeWriteLimit, msgWriteLimit}
 	case errors.Is(err, studyactivity.ErrResource):
-		status, response = http.StatusUnprocessableEntity, publicError{"RESOURCE_UNAVAILABLE", "Resource unavailable"}
+		status, response = http.StatusUnprocessableEntity, publicError{codeResourceUnavailable, "Resource unavailable"}
 	}
 	writeJSON(w, status, response)
 }

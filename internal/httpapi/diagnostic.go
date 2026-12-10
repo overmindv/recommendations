@@ -18,12 +18,12 @@ func RegisterDiagnostic(router Router, token string, service *diagnostic.Service
 			w.Header().Set("Cache-Control", noStoreCache)
 			w.Header().Set("Content-Type", jsonContentType)
 			if !authorized(r, token, expected) {
-				writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+				writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 				return
 			}
 			if service == nil {
-				writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+				writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 				return
 			}
@@ -77,7 +77,7 @@ func respondDiagnostic(w http.ResponseWriter, session diagnostic.Session, err er
 	case errors.Is(err, diagnostic.ErrNotStarted):
 		writeJSON(w, http.StatusNotFound, publicError{"DIAGNOSTIC_NOT_STARTED", "Diagnostic not started"})
 	case errors.Is(err, diagnostic.ErrTopicUnavailable):
-		writeJSON(w, http.StatusUnprocessableEntity, publicError{"UNKNOWN_TOPIC", "A target topic is unavailable"})
+		writeJSON(w, http.StatusUnprocessableEntity, publicError{codeUnknownTopic, targetTopicUnavailableMessage})
 	case errors.Is(err, diagnostic.ErrBudget):
 		writeJSON(w, http.StatusUnprocessableEntity, publicError{"DIAGNOSTIC_BUDGET", "Diagnostic exceeds goal time"})
 	case errors.Is(err, diagnostic.ErrTaskUnavailable):
@@ -85,7 +85,7 @@ func respondDiagnostic(w http.ResponseWriter, session diagnostic.Session, err er
 	case errors.Is(err, diagnostic.ErrSessionChanged):
 		writeJSON(w, http.StatusConflict, publicError{"DIAGNOSTIC_SESSION_CHANGED", "Diagnostic session changed"})
 	case errors.Is(err, diagnostic.ErrInvalidSelection):
-		writeJSON(w, http.StatusBadRequest, publicError{"INVALID_ARGUMENT", "Invalid diagnostic request"})
+		writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid diagnostic request"})
 	default:
 		writeOnboardingError(w, err)
 	}
