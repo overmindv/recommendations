@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   journeys:
-    uses: overmindv/tests/.github/workflows/e2e.yml@427d702bdf76f1e8e5930746d8afbb542c4717a9
+    uses: overmindv/tests/.github/workflows/e2e.yml@583f6851b4845c5736677ed30267da0216eb6867
     with:
-      tests_ref: 427d702bdf76f1e8e5930746d8afbb542c4717a9
+      tests_ref: 583f6851b4845c5736677ed30267da0216eb6867
       target_repo: recommendations
