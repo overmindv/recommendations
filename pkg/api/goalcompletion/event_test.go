@@ -16,10 +16,20 @@ func TestReopenedUsesTheSameAwardKeyAndASeparateEventID(t *testing.T) {
 		topic   = "abcdef00-1234-4000-8000-000000000003"
 	)
 	completed := Event{
-		EventID: "abcdef00-1234-4000-8000-000000000004", Type: Completed, OccurredAt: time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC),
-		SchemaVersion: SchemaVersion, AggregateID: goal, AggregateVersion: 1,
-		Payload: Payload{LearnerID: learner, BusinessAwardKey: BusinessAwardKey(goal), CompletionVersion: 1,
-			GoalVersion: 3, PlanVersion: 7, TargetTopicIDs: []string{topic}},
+		EventID:          "abcdef00-1234-4000-8000-000000000004",
+		Type:             Completed,
+		OccurredAt:       time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC),
+		SchemaVersion:    SchemaVersion,
+		AggregateID:      goal,
+		AggregateVersion: 1,
+		Payload: Payload{
+			LearnerID:         learner,
+			BusinessAwardKey:  BusinessAwardKey(goal),
+			CompletionVersion: 1,
+			GoalVersion:       3,
+			PlanVersion:       7,
+			TargetTopicIDs:    []string{topic},
+		},
 	}
 	reopened := completed
 	reopened.Type, reopened.EventID = Reopened, "abcdef00-1234-4000-8000-000000000005"

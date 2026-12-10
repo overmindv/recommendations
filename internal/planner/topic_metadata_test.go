@@ -46,21 +46,96 @@ func TestTopicLearningMetadataValidation(t *testing.T) {
 		metadata *TopicLearningMetadata
 		valid    bool
 	}{
-		{name: "absent", valid: true},
-		{name: "empty", metadata: &TopicLearningMetadata{}, valid: true},
-		{name: "minimum", metadata: &TopicLearningMetadata{EstimatedMinutes: new(1)}, valid: true},
-		{name: "maximum", metadata: &TopicLearningMetadata{EstimatedMinutes: new(1200)}, valid: true},
-		{name: "zero", metadata: &TopicLearningMetadata{EstimatedMinutes: new(0)}},
-		{name: "negative", metadata: &TopicLearningMetadata{EstimatedMinutes: new(-1)}},
-		{name: "minutes overflow", metadata: &TopicLearningMetadata{EstimatedMinutes: new(1201)}},
-		{name: "byte boundary", metadata: &TopicLearningMetadata{Outcomes: []string{strings.Repeat("a", 256)}}, valid: true},
-		{name: "long outcome", metadata: &TopicLearningMetadata{Outcomes: []string{strings.Repeat("a", 257)}}},
-		{name: "too many outcomes", metadata: &TopicLearningMetadata{Outcomes: make([]string, 9)}},
-		{name: "empty outcome", metadata: &TopicLearningMetadata{Outcomes: []string{""}}},
-		{name: "spaces", metadata: &TopicLearningMetadata{Outcomes: []string{" Compare algorithms "}}},
-		{name: "control", metadata: &TopicLearningMetadata{Outcomes: []string{"Compare\nalgorithms"}}},
-		{name: "invalid UTF8", metadata: &TopicLearningMetadata{Outcomes: []string{string([]byte{0xff})}}},
-		{name: "duplicate", metadata: &TopicLearningMetadata{Outcomes: []string{"Compare", "compare"}}},
+		{
+			name:  "absent",
+			valid: true,
+		},
+		{
+			name:     "empty",
+			metadata: &TopicLearningMetadata{},
+			valid:    true,
+		},
+		{
+			name: "minimum",
+			metadata: &TopicLearningMetadata{
+				EstimatedMinutes: new(1),
+			},
+			valid: true,
+		},
+		{
+			name: "maximum",
+			metadata: &TopicLearningMetadata{
+				EstimatedMinutes: new(1200),
+			},
+			valid: true,
+		},
+		{
+			name: "zero",
+			metadata: &TopicLearningMetadata{
+				EstimatedMinutes: new(0),
+			},
+		},
+		{
+			name: "negative",
+			metadata: &TopicLearningMetadata{
+				EstimatedMinutes: new(-1),
+			},
+		},
+		{
+			name: "minutes overflow",
+			metadata: &TopicLearningMetadata{
+				EstimatedMinutes: new(1201),
+			},
+		},
+		{
+			name: "byte boundary",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{strings.Repeat("a", 256)},
+			},
+			valid: true,
+		},
+		{
+			name: "long outcome",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{strings.Repeat("a", 257)},
+			},
+		},
+		{
+			name: "too many outcomes",
+			metadata: &TopicLearningMetadata{
+				Outcomes: make([]string, 9),
+			},
+		},
+		{
+			name: "empty outcome",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{""},
+			},
+		},
+		{
+			name: "spaces",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{" Compare algorithms "},
+			},
+		},
+		{
+			name: "control",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{"Compare\nalgorithms"},
+			},
+		},
+		{
+			name: "invalid UTF8",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{string([]byte{0xff})},
+			},
+		},
+		{
+			name: "duplicate",
+			metadata: &TopicLearningMetadata{
+				Outcomes: []string{"Compare", "compare"},
+			},
+		},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			t.Parallel()
@@ -92,7 +167,9 @@ func BenchmarkBuildTopicMetadata(b *testing.B) {
 		b.Run(strconv.FormatBool(enabled), func(b *testing.B) {
 			in := base()
 			for index := 2; index <= MaxTopics; index++ {
-				in.Topics = append(in.Topics, Topic{ID: id(index)})
+				in.Topics = append(in.Topics, Topic{
+					ID: id(index),
+				})
 			}
 			for index := range in.Topics {
 				in.Tasks = append(in.Tasks, task(index+200, index+1, "easy", "single_choice"))
@@ -102,7 +179,8 @@ func BenchmarkBuildTopicMetadata(b *testing.B) {
 						outcomes[number] = "Compare algorithm " + strconv.Itoa(number)
 					}
 					in.Topics[index].LearningMetadata = &TopicLearningMetadata{
-						EstimatedMinutes: new(1200), Outcomes: outcomes,
+						EstimatedMinutes: new(1200),
+						Outcomes:         outcomes,
 					}
 				}
 			}

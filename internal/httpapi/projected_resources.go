@@ -24,7 +24,10 @@ func confirmPlan(ctx context.Context, catalog ResourceCatalog, plan planner.Plan
 	seen := make(map[resources.VersionKey]bool)
 	appendItems := func(items []planner.Item) {
 		for _, item := range items {
-			key := resources.VersionKey{ID: item.TaskID, RevisionID: item.TaskVersionID}
+			key := resources.VersionKey{
+				ID:         item.TaskID,
+				RevisionID: item.TaskVersionID,
+			}
 			if !seen[key] {
 				keys = append(keys, key)
 				seen[key] = true
@@ -50,20 +53,29 @@ func confirmPlan(ctx context.Context, catalog ResourceCatalog, plan planner.Plan
 
 func materialForOutline(c resources.Candidate) aiplan.Material {
 	return aiplan.Material{
-		ID: materialref.Encode(c.Key.ID, c.Key.RevisionID), Title: c.Title,
-		URL: materialref.Path(c.Key.ID), Action: materialAction, Minutes: *c.EstimatedMinutes,
+		ID:      materialref.Encode(c.Key.ID, c.Key.RevisionID),
+		Title:   c.Title,
+		URL:     materialref.Path(c.Key.ID),
+		Action:  materialAction,
+		Minutes: *c.EstimatedMinutes,
 	}
 }
 
 func filterSavedDocument(ctx context.Context, catalog ResourceCatalog, document savedplans.Document, strict bool) (savedplans.Document, error) {
 	tasks := make([]resources.VersionKey, 0, len(document.Tasks))
 	for _, t := range document.Tasks {
-		tasks = append(tasks, resources.VersionKey{ID: t.ID, RevisionID: t.VersionID})
+		tasks = append(tasks, resources.VersionKey{
+			ID:         t.ID,
+			RevisionID: t.VersionID,
+		})
 	}
 	materials := make([]resources.VersionKey, 0, len(document.Materials))
 	for _, m := range document.Materials {
 		if id, revision, ok := materialref.Decode(m.ID); ok {
-			materials = append(materials, resources.VersionKey{ID: id, RevisionID: revision})
+			materials = append(materials, resources.VersionKey{
+				ID:         id,
+				RevisionID: revision,
+			})
 		}
 	}
 	availableTasks, taskErr := catalog.VerifyVersions(ctx, resources.Tasks, tasks)
@@ -75,7 +87,10 @@ func filterSavedDocument(ctx context.Context, catalog ResourceCatalog, document 
 	result.Tasks = make([]savedplans.Task, 0, len(availableTasks))
 	result.Materials = make([]savedplans.Material, 0, len(document.Materials))
 	for _, t := range document.Tasks {
-		c, ok := availableTasks[resources.VersionKey{ID: t.ID, RevisionID: t.VersionID}]
+		c, ok := availableTasks[resources.VersionKey{
+			ID:         t.ID,
+			RevisionID: t.VersionID,
+		}]
 		if taskErr == nil && ok {
 			t.Title = c.Title
 			if c.EstimatedMinutes != nil {
@@ -91,7 +106,10 @@ func filterSavedDocument(ctx context.Context, catalog ResourceCatalog, document 
 			continue
 		}
 		id, revision, ok := materialref.Decode(m.ID)
-		c, confirmed := availableMaterials[resources.VersionKey{ID: id, RevisionID: revision}]
+		c, confirmed := availableMaterials[resources.VersionKey{
+			ID:         id,
+			RevisionID: revision,
+		}]
 		if materialErr == nil && ok && confirmed && c.EstimatedMinutes != nil {
 			m.Title, m.URL, m.Action, m.Minutes = c.Title, materialref.Path(id), materialAction, *c.EstimatedMinutes
 			result.Materials = append(result.Materials, m)

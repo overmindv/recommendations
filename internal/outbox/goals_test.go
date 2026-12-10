@@ -26,7 +26,10 @@ func (p *testProducer) ProduceSync(_ context.Context, rows ...*kgo.Record) kgo.P
 	p.sent = append(p.sent, rows...)
 	result := make(kgo.ProduceResults, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, kgo.ProduceResult{Record: row, Err: p.err})
+		result = append(result, kgo.ProduceResult{
+			Record: row,
+			Err:    p.err,
+		})
 	}
 
 	return result
@@ -70,10 +73,20 @@ func seedGoalEvents(t *testing.T, pool *pgxpool.Pool) (goal string, events [2]go
 	for i, kind := range []goalcompletion.Type{goalcompletion.Completed, goalcompletion.Reopened} {
 		version := int64(i + 1)
 		event := goalcompletion.Event{
-			EventID: []string{first, second}[i], Type: kind, AggregateID: goal, AggregateVersion: version,
-			SchemaVersion: goalcompletion.SchemaVersion, OccurredAt: time.Now().UTC(),
-			Payload: goalcompletion.Payload{LearnerID: actor, BusinessAwardKey: goalcompletion.BusinessAwardKey(goal),
-				CompletionVersion: version, GoalVersion: 1, PlanVersion: 1, TargetTopicIDs: []string{topic}},
+			EventID:          []string{first, second}[i],
+			Type:             kind,
+			AggregateID:      goal,
+			AggregateVersion: version,
+			SchemaVersion:    goalcompletion.SchemaVersion,
+			OccurredAt:       time.Now().UTC(),
+			Payload: goalcompletion.Payload{
+				LearnerID:         actor,
+				BusinessAwardKey:  goalcompletion.BusinessAwardKey(goal),
+				CompletionVersion: version,
+				GoalVersion:       1,
+				PlanVersion:       1,
+				TargetTopicIDs:    []string{topic},
+			},
 		}
 		if err := event.Validate(); err != nil {
 			t.Fatal(err)
@@ -97,8 +110,13 @@ func seedGoalEvents(t *testing.T, pool *pgxpool.Pool) (goal string, events [2]go
 func TestPostgresGoalOutboxRetriesBeforePublishingNewVersion(t *testing.T) {
 	ctx, pool := t.Context(), goalOutboxDB(t)
 	goal, events := seedGoalEvents(t, pool)
-	producer := &testProducer{err: errors.New("broker unavailable")}
-	p := &GoalPublisher{pool: pool, producer: producer}
+	producer := &testProducer{
+		err: errors.New("broker unavailable"),
+	}
+	p := &GoalPublisher{
+		pool:     pool,
+		producer: producer,
+	}
 	if found, err := p.Step(ctx); !found || err == nil || len(producer.sent) != 1 {
 		t.Fatal("temporary failure should leave the first event pending:", found, err)
 	}

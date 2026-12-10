@@ -31,7 +31,11 @@ func NewPostgres(pool *pgxpool.Pool, ttl time.Duration, catalog Catalog) (*Postg
 		return nil, ErrInvalid
 	}
 
-	return &Postgres{pool: pool, ttl: ttl, catalog: catalog}, nil
+	return &Postgres{
+		pool:    pool,
+		ttl:     ttl,
+		catalog: catalog,
+	}, nil
 }
 
 func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt, error) {
@@ -61,7 +65,10 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 		return Receipt{}, err
 	}
 	hash := sha256.Sum256(payload)
-	result := Receipt{ClientEventID: in.ClientEventID, Trust: Trust}
+	result := Receipt{
+		ClientEventID: in.ClientEventID,
+		Trust:         Trust,
+	}
 	var oldHash []byte
 	studyActivity := table.StudyActivity.FromSchema("")
 	stmt3 := pg.SELECT(studyActivity.PayloadHash, studyActivity.AcceptedSeconds, studyActivity.ExpiresAt).
@@ -122,7 +129,10 @@ func (p *Postgres) Capture(ctx context.Context, actor string, in Input) (Receipt
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Receipt{}, err
 	}
-	key := resources.VersionKey{ID: in.ResourceID, RevisionID: in.ResourceRevisionID}
+	key := resources.VersionKey{
+		ID:         in.ResourceID,
+		RevisionID: in.ResourceRevisionID,
+	}
 	available, err := p.catalog.VerifyVersions(ctx, resources.Origin(in.ResourceKind), []resources.VersionKey{key})
 	if err != nil {
 		return Receipt{}, err

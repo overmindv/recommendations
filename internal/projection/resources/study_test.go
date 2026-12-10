@@ -13,8 +13,15 @@ import (
 func TestStudyAlternativeRequiresOwnerConfirmation(t *testing.T) {
 	t.Parallel()
 
-	key := VersionKey{ID: resourceID, RevisionID: revisionID}
-	task := ranking.ResourceKey{ID: key.ID, RevisionID: key.RevisionID, Kind: ranking.Practice}
+	key := VersionKey{
+		ID:         resourceID,
+		RevisionID: revisionID,
+	}
+	task := ranking.ResourceKey{
+		ID:         key.ID,
+		RevisionID: key.RevisionID,
+		Kind:       ranking.Practice,
+	}
 	confirmed := availabilityFunc(func(_ context.Context, keys []VersionKey) (map[VersionKey]bool, error) {
 		if len(keys) != 1 || keys[0] != key {
 			return nil, errors.New("unexpected resource version")
@@ -46,7 +53,11 @@ func TestStudyAlternativeOwnerTimeout(t *testing.T) {
 		})
 		started := time.Now()
 		source := NewStudySource(newEligibility(nil, owner, owner), time.Hour)
-		task := ranking.ResourceKey{ID: resourceID, RevisionID: revisionID, Kind: ranking.Practice}
+		task := ranking.ResourceKey{
+			ID:         resourceID,
+			RevisionID: revisionID,
+			Kind:       ranking.Practice,
+		}
 		if source.StudyAlternativeAvailable(t.Context(), task) || time.Since(started) != time.Second {
 			t.Fatal("owner timeout did not hide alternative within one second")
 		}
@@ -102,7 +113,9 @@ func BenchmarkStudyCandidateRead(b *testing.B) {
 	if _, err := store.pool.Exec(ctx, "ANALYZE learning_task_outcomes, resource_projection_topics, resource_projection_items"); err != nil {
 		b.Fatal(err)
 	}
-	source := NewStudySource(&Eligibility{diagnostic: store}, 24*time.Hour)
+	source := NewStudySource(&Eligibility{
+		diagnostic: store,
+	}, 24*time.Hour)
 	b.ReportAllocs()
 	for b.Loop() {
 		rows, err := source.read(ctx, actor, goal, topics)

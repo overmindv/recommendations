@@ -24,7 +24,10 @@ func (a *studyAllocator) preserve(fresh StudyCalendar, weeks []LearningWeek, reb
 				capacity = min(week.CapacityMinutes, capacity)
 			}
 		}
-		a.weeks[i] = LearningWeek{StudyWeek: week.StudyWeek, Items: []StudyItem{}}
+		a.weeks[i] = LearningWeek{
+			StudyWeek: week.StudyWeek,
+			Items:     []StudyItem{},
+		}
 		for _, item := range week.Items {
 			if item.Minutes < 1 || item.Minutes > week.CapacityMinutes-a.weeks[i].PlannedMinutes ||
 				a.count == MaxLearningItems || a.used[studyResourceID{item.Kind, item.ID}] {

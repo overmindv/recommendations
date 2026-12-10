@@ -67,19 +67,39 @@ func studySeed(t testing.TB, pool *pgxpool.Pool) func(int) string {
 func testDraft(t testing.TB, source Sources, id func(int) string) Draft {
 	t.Helper()
 	plan, err := planner.BuildLearningPlan(t.Context(), time.Now().UTC(), planner.LearningRequest{
-		TargetTopicIDs: source.TargetTopics, Topics: map[string]ranking.Topic{id(4): {}}, Resources: testResources(id),
-		AllowedLanguages: source.AllowedLanguages, Budget: source.Budget,
-		Ranking: ranking.Policy{Version: "test-ranking", TargetBPS: 8000, UnknownGapBPS: 4000, PrerequisiteMinBPS: 7500,
-			MediumDifficultyBPS: 5000, HardDifficultyBPS: 9500, Weights: ranking.Factors{Gap: 1}},
+		TargetTopicIDs:   source.TargetTopics,
+		Topics:           map[string]ranking.Topic{id(4): {}},
+		Resources:        testResources(id),
+		AllowedLanguages: source.AllowedLanguages,
+		Budget:           source.Budget,
+		Ranking: ranking.Policy{
+			Version:             "test-ranking",
+			TargetBPS:           8000,
+			UnknownGapBPS:       4000,
+			PrerequisiteMinBPS:  7500,
+			MediumDifficultyBPS: 5000,
+			HardDifficultyBPS:   9500,
+			Weights: ranking.Factors{
+				Gap: 1,
+			},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := mastery.Policy{
-		Revision: "test-evidence", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 2500, DemonstratedBPS: 7500, MinWeightedTasks: 2,
+		Revision:         "test-evidence",
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        2500,
+		DemonstratedBPS:  7500,
+		MinWeightedTasks: 2,
 	}
 
-	return Draft{Plan: plan, EvidencePolicy: policy, EvidenceWatermark: sha256.Sum256([]byte("fixture independent evidence"))}
+	return Draft{
+		Plan:              plan,
+		EvidencePolicy:    policy,
+		EvidenceWatermark: sha256.Sum256([]byte("fixture independent evidence")),
+	}
 }
 
 func testResources(id func(int) string) []planner.StudyResource {
@@ -92,8 +112,15 @@ func testResources(id func(int) string) []planner.StudyResource {
 		}
 		resources = append(resources, planner.StudyResource{
 			Candidate: ranking.Candidate{
-				ResourceKey: ranking.ResourceKey{Kind: kind, ID: id(30 + i), RevisionID: id(40 + i)},
-				TopicID:     id(4), Minutes: 5, Difficulty: difficulty, Available: true,
+				ResourceKey: ranking.ResourceKey{
+					Kind:       kind,
+					ID:         id(30 + i),
+					RevisionID: id(40 + i),
+				},
+				TopicID:    id(4),
+				Minutes:    5,
+				Difficulty: difficulty,
+				Available:  true,
 			},
 			IndependentCheck: stage == planner.StudyCheck,
 		})
@@ -109,7 +136,13 @@ func TestPostgresPlanCASAndReplay(t *testing.T) {
 	id := studySeed(t, pool)
 	store := NewPostgres(pool)
 	actor, peer, goal := id(1), id(2), id(3)
-	generate := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(10)}
+	generate := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(10),
+	}
 	source, replay, err := store.Prepare(ctx, actor, goal, generate)
 	if err != nil || replay != nil || source.Budget.ReservedMinutes != 60 || !reflect.DeepEqual(source.AllowedLanguages, []string{"python"}) {
 		t.Fatal("could not load a new generation with the correct budget:", source, replay, err)
@@ -118,7 +151,10 @@ func TestPostgresPlanCASAndReplay(t *testing.T) {
 		t.Fatal("foreign goal was visible:", foreignErr)
 	}
 	draft := testDraft(t, source, id)
-	requests := []Generation{generate, {Expected: generate.Expected, RequestID: id(11)}}
+	requests := []Generation{generate, {
+		Expected:  generate.Expected,
+		RequestID: id(11),
+	}}
 	results := make([]View, len(requests))
 	failures := make([]error, len(requests))
 	var group sync.WaitGroup
@@ -149,7 +185,14 @@ func TestPostgresPlanCASAndReplay(t *testing.T) {
 		t.Fatal("idempotency key reused with different request:", keyErr)
 	}
 
-	next := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1, PlanVersion: 1}, RequestID: id(12)}
+	next := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+			PlanVersion:         1,
+		},
+		RequestID: id(12),
+	}
 	source, replay, err = store.Prepare(ctx, actor, goal, next)
 	if err != nil || replay != nil {
 		t.Fatal("could not prepare next version:", replay, err)
@@ -198,7 +241,13 @@ func TestPostgresPlanProgressNeedsIndependentEvidence(t *testing.T) {
 	id := studySeed(t, pool)
 	actor, peer, goal := id(1), id(2), id(3)
 	store := NewPostgres(pool)
-	command := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(14)}
+	command := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(14),
+	}
 	source, _, err := store.Prepare(ctx, actor, goal, command)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +374,13 @@ func TestPostgresGenerationUsesProjectedEvidence(t *testing.T) {
 	id := studySeed(t, pool)
 	store := NewPostgres(pool)
 	actor, goal := id(1), id(3)
-	input := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(16)}
+	input := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(16),
+	}
 	source, _, err := store.Prepare(ctx, actor, goal, input)
 	if err != nil {
 		t.Fatal(err)
@@ -395,7 +450,13 @@ func TestPostgresEmptyStudyPoolShowsCoverageGap(t *testing.T) {
 	ctx, pool := t.Context(), studyTestPool(t)
 	id, store := studySeed(t, pool), NewPostgres(pool)
 	actor, goal, topic := id(1), id(3), id(4)
-	input := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(16)}
+	input := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(16),
+	}
 	source, _, prepareErr := store.Prepare(ctx, actor, goal, input)
 	if prepareErr != nil {
 		t.Fatal(prepareErr)
@@ -517,14 +578,23 @@ func maxStudyPlanFixture(b *testing.B) (*Postgres, string, string, Generation) {
 	id := studySeed(b, pool)
 	actor, goal := id(1), id(3)
 	store := NewPostgres(pool)
-	input := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(15)}
+	input := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(15),
+	}
 	source, _, err := store.Prepare(ctx, actor, goal, input)
 	if err != nil {
 		b.Fatal(err)
 	}
 	draft := testDraft(b, source, id)
 	draft.EvidenceCaptured = time.Now().UTC()
-	draft.EvidenceTopics = []mastery.Topic{{ID: id(4), Uncertainty: testNoEvidence}}
+	draft.EvidenceTopics = []mastery.Topic{{
+		ID:          id(4),
+		Uncertainty: testNoEvidence,
+	}}
 	ordinal := 0
 	for i := range draft.Plan.Weeks {
 		week := &draft.Plan.Weeks[i]
@@ -533,8 +603,13 @@ func maxStudyPlanFixture(b *testing.B) (*Postgres, string, string, Generation) {
 			ordinal++
 			item := planner.StudyItem{
 				Ranked: ranking.Ranked{
-					ResourceKey: ranking.ResourceKey{Kind: ranking.Practice, ID: id(400 + ordinal), RevisionID: id(600 + ordinal)},
-					TopicID:     id(4), Minutes: 1,
+					ResourceKey: ranking.ResourceKey{
+						Kind:       ranking.Practice,
+						ID:         id(400 + ordinal),
+						RevisionID: id(600 + ordinal),
+					},
+					TopicID: id(4),
+					Minutes: 1,
 				},
 				Stage: planner.StudyPractice,
 			}

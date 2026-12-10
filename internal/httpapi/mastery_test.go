@@ -49,7 +49,13 @@ func TestPostgresMasteryAPI(t *testing.T) {
 		t.Fatal(seedErr)
 	}
 
-	policy := mastery.Policy{Revision: "test-" + goal, Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 3000, DemonstratedBPS: 8000, MinWeightedTasks: 1}
+	policy := mastery.Policy{
+		Revision:         "test-" + goal,
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        3000,
+		DemonstratedBPS:  8000,
+		MinWeightedTasks: 1,
+	}
 	store, err := mastery.NewPostgres(ctx, pool, policy)
 	if err != nil {
 		t.Fatal(err)

@@ -42,7 +42,10 @@ func (s *studyContentOwner) CheckMaterialAvailability(ctx context.Context, req *
 	out := &contentpb.CheckMaterialAvailabilityResponse{}
 	for _, resource := range req.Resources {
 		if resource.GetMaterialId() == s.key && resource.GetRevisionId() == s.rev {
-			out.Resources = append(out.Resources, &contentpb.MaterialVersionKey{MaterialId: s.key, RevisionId: s.rev})
+			out.Resources = append(out.Resources, &contentpb.MaterialVersionKey{
+				MaterialId: s.key,
+				RevisionId: s.rev,
+			})
 		}
 	}
 
@@ -86,8 +89,10 @@ func TestPostgresStudyPlanThroughOwners(t *testing.T) {
 	batch.Queue(`INSERT INTO learning_material_reads (learner_id,material_id,revision_id,confirmed_at,event_id)
 		VALUES($1,$2,$3,now(),$4)`, actor, id(12), id(112), id(50))
 	for _, graded := range []struct {
-		task, hours   int
-		verdict, kind string
+		task    int
+		hours   int
+		verdict string
+		kind    string
 	}{
 		{21, 60, "wrong_answer", "independent"}, {24, 48, "accepted", "independent"}, {25, 1, "wrong_answer", "non_independent"},
 	} {
@@ -175,7 +180,11 @@ func TestPostgresStudyPlanThroughOwners(t *testing.T) {
 	}
 	contentToken := strings.Repeat("c", 32)
 	grpcServer := grpc.NewServer()
-	contentpb.RegisterMaterialCatalogServiceServer(grpcServer, &studyContentOwner{token: contentToken, key: theory, rev: id(110)})
+	contentpb.RegisterMaterialCatalogServiceServer(grpcServer, &studyContentOwner{
+		token: contentToken,
+		key:   theory,
+		rev:   id(110),
+	})
 	go func() { _ = grpcServer.Serve(listener) }()
 	t.Cleanup(grpcServer.Stop)
 	content, err := resources.NewContentClient(listener.Addr().String(), contentToken)
@@ -186,12 +195,24 @@ func TestPostgresStudyPlanThroughOwners(t *testing.T) {
 
 	source := resources.NewStudySource(resources.NewEligibility(resources.NewStore(pool), tasks, content), 24*time.Hour)
 	policy := ranking.Policy{
-		Version: "test-study-rank", TargetBPS: 6000, UnknownGapBPS: 3500, PrerequisiteMinBPS: 5500,
-		MediumDifficultyBPS: 7000, HardDifficultyBPS: 8500,
-		Weights: ranking.Factors{Difficulty: 3, Gap: 1},
+		Version:             "test-study-rank",
+		TargetBPS:           6000,
+		UnknownGapBPS:       3500,
+		PrerequisiteMinBPS:  5500,
+		MediumDifficultyBPS: 7000,
+		HardDifficultyBPS:   8500,
+		Weights: ranking.Factors{
+			Difficulty: 3,
+			Gap:        1,
+		},
 	}
-	evidence := mastery.Policy{Revision: "test-study-evidence", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 2500,
-		DemonstratedBPS: 6000, MinWeightedTasks: 1}
+	evidence := mastery.Policy{
+		Revision:         "test-study-evidence",
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        2500,
+		DemonstratedBPS:  6000,
+		MinWeightedTasks: 1,
+	}
 	const maxAge = 90 * time.Second
 	metrics := observability.NewStudy(nil, policy.Version, "current", false)
 	builder := studyplans.NewProjectedBuilder(pool, source, policy, evidence).WithProjectionFreshness(maxAge).WithMetrics(metrics)

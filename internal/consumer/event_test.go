@@ -27,10 +27,23 @@ func outcomeFixture(namespace string, event, submission, learner, task int) task
 	at := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
 
 	return taskEnvelope{
-		ID: fixtureID(namespace, event), Type: TasksTopic, Schema: 1, AggregateID: fixtureID(namespace, submission), Version: 1, OccurredAt: at,
-		Payload: taskResult{SubmissionID: fixtureID(namespace, submission), LearnerID: fixtureID(namespace, learner),
-			TaskID: fixtureID(namespace, task), VersionID: fixtureID(namespace, 40), Topics: []string{fixtureID(namespace, 41)},
-			Verdict: verdictWrong, GradedAt: at, Independent: new(true), Correction: 1},
+		ID:          fixtureID(namespace, event),
+		Type:        TasksTopic,
+		Schema:      1,
+		AggregateID: fixtureID(namespace, submission),
+		Version:     1,
+		OccurredAt:  at,
+		Payload: taskResult{
+			SubmissionID: fixtureID(namespace, submission),
+			LearnerID:    fixtureID(namespace, learner),
+			TaskID:       fixtureID(namespace, task),
+			VersionID:    fixtureID(namespace, 40),
+			Topics:       []string{fixtureID(namespace, 41)},
+			Verdict:      verdictWrong,
+			GradedAt:     at,
+			Independent:  new(true),
+			Correction:   1,
+		},
 	}
 }
 
@@ -41,7 +54,12 @@ func evidenceRecord(t testing.TB, topic, id string, offset int64, payload any) *
 		t.Fatal(err)
 	}
 
-	return &kgo.Record{Topic: topic, Key: []byte(id), Value: value, Offset: offset}
+	return &kgo.Record{
+		Topic:  topic,
+		Key:    []byte(id),
+		Value:  value,
+		Offset: offset,
+	}
 }
 
 func TestOutcomeEnvelopeRejectsUntrustedShapes(t *testing.T) {
@@ -105,10 +123,17 @@ func TestOutcomeEnvelopeRejectsUntrustedShapes(t *testing.T) {
 
 func readFixture(namespace string, event, learner, material, revision int) activity.Event[activity.ReadConfirmation] {
 	return activity.Event[activity.ReadConfirmation]{
-		EventID: fixtureID(namespace, event), EventType: activity.MaterialReadConfirmed, SchemaVersion: activity.SchemaVersion,
-		OccurredAt: time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC), AggregateID: fixtureID(namespace, material),
-		AggregateVersion: 2, RevisionID: fixtureID(namespace, revision),
-		Payload: activity.ReadConfirmation{UserID: fixtureID(namespace, learner), Evidence: activity.SelfReported},
+		EventID:          fixtureID(namespace, event),
+		EventType:        activity.MaterialReadConfirmed,
+		SchemaVersion:    activity.SchemaVersion,
+		OccurredAt:       time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC),
+		AggregateID:      fixtureID(namespace, material),
+		AggregateVersion: 2,
+		RevisionID:       fixtureID(namespace, revision),
+		Payload: activity.ReadConfirmation{
+			UserID:   fixtureID(namespace, learner),
+			Evidence: activity.SelfReported,
+		},
 	}
 }
 

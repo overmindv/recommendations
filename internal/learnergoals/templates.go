@@ -16,8 +16,15 @@ type Template struct {
 const defaultStudyTemplate = "practice:1"
 
 var templates = [...]Template{
-	{Version: "exam:1", Title: "Подготовиться к экзамену", SuggestsDeadline: true},
-	{Version: defaultStudyTemplate, Title: "Закрепить темы на практике"},
+	{
+		Version:          "exam:1",
+		Title:            "Подготовиться к экзамену",
+		SuggestsDeadline: true,
+	},
+	{
+		Version: defaultStudyTemplate,
+		Title:   "Закрепить темы на практике",
+	},
 }
 
 func StudyTemplateVersion(version string) string {

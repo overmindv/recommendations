@@ -17,7 +17,10 @@ import (
 
 func (r *Retention) inspect(ctx context.Context, actor, goal string, version int64) (reviewView, error) {
 	var view reviewView
-	err := pgx.BeginTxFunc(ctx, r.baseline.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, r.baseline.pool, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	}, func(tx pgx.Tx) error {
 		var err error
 		view, err = r.read(ctx, tx, actor, goal, version, false)
 
@@ -73,9 +76,16 @@ func reviewTopics(scores []Topic, checks map[string]*ReviewCheck, now time.Time,
 	anchors := make([]planner.RetentionEvidence, len(scores))
 	index := make(map[string]int, len(scores))
 	for i, row := range scores {
-		anchors[i] = planner.RetentionEvidence{TopicID: row.ID, LastEvidenceAt: row.LastEvidenceAt}
+		anchors[i] = planner.RetentionEvidence{
+			TopicID:        row.ID,
+			LastEvidenceAt: row.LastEvidenceAt,
+		}
 		index[row.ID] = i
-		item := TopicReview{TopicID: row.ID, Status: unknownState, Check: checks[row.ID]}
+		item := TopicReview{
+			TopicID: row.ID,
+			Status:  unknownState,
+			Check:   checks[row.ID],
+		}
 		if row.LastEvidenceAt != nil {
 			item.Status = "current"
 		}
@@ -176,7 +186,11 @@ func readReviewChecks(ctx context.Context, tx pgx.Tx, actor, goal string, versio
 			if i < 0 {
 				return nil, errors.New("retention grade has no assigned topic")
 			}
-			c.Result = &ReviewResult{Verdict: *verdict, GradedAt: *gradedAt, WeightMicros: shares(e)[i]}
+			c.Result = &ReviewResult{
+				Verdict:      *verdict,
+				GradedAt:     *gradedAt,
+				WeightMicros: shares(e)[i],
+			}
 		}
 		checks[id] = &c
 	}

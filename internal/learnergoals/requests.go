@@ -66,7 +66,9 @@ func executeWrite[T any](ctx context.Context, store *Postgres, actor, requestID 
 			return zero, validateErr
 		}
 	}
-	err = pgx.BeginTxFunc(ctx, store.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, store.pool, pgx.TxOptions{
+		IsoLevel: pgx.ReadCommitted,
+	}, func(tx pgx.Tx) error {
 		// После ожидания блокировки запросы должны увидеть записи предыдущей транзакции.
 		if lockErr := LockBudget(ctx, tx, actor); lockErr != nil {
 			return lockErr

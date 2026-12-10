@@ -112,9 +112,13 @@ func prepareDraft(goal string, version int64, source Sources, draft Draft, carri
 		return calendarDocument{}, nil, ErrInvalid
 	}
 	doc := calendarDocument{
-		Timezone: plan.Timezone, WeeklyMinutes: plan.WeeklyMinutes, HorizonLimited: plan.HorizonLimited,
-		Weeks: make([]WeekHeader, 0, len(plan.Weeks)), UnmetOutcomes: plan.UnmetOutcomes, Suggestions: plan.Suggestions,
-		Guidance: draft.Guidance,
+		Timezone:       plan.Timezone,
+		WeeklyMinutes:  plan.WeeklyMinutes,
+		HorizonLimited: plan.HorizonLimited,
+		Weeks:          make([]WeekHeader, 0, len(plan.Weeks)),
+		UnmetOutcomes:  plan.UnmetOutcomes,
+		Suggestions:    plan.Suggestions,
+		Guidance:       draft.Guidance,
 	}
 	rows := make([][]any, 0, min(planner.MaxLearningItems, len(plan.Weeks)*3))
 	var previous string
@@ -129,7 +133,10 @@ func prepareDraft(goal string, version int64, source Sources, draft Draft, carri
 			return calendarDocument{}, nil, ErrInvalid
 		}
 		previous = week.Through
-		doc.Weeks = append(doc.Weeks, WeekHeader{StudyWeek: week.StudyWeek, PlannedMinutes: week.PlannedMinutes})
+		doc.Weeks = append(doc.Weeks, WeekHeader{
+			StudyWeek:      week.StudyWeek,
+			PlannedMinutes: week.PlannedMinutes,
+		})
 		minutes, carriedMinutes := 0, 0
 		for _, item := range week.Items {
 			if !validItem(item) {
@@ -182,7 +189,11 @@ func validItem(item planner.StudyItem) bool {
 }
 
 func readView(ctx context.Context, tx pgx.Tx, goal string, version int64, source Sources) (View, error) {
-	view := View{GoalID: goal, Version: version, Current: version == source.PlanVersion}
+	view := View{
+		GoalID:  goal,
+		Version: version,
+		Current: version == source.PlanVersion,
+	}
 	if view.Current {
 		view.PausedAt = source.pausedAt
 	}
@@ -241,7 +252,10 @@ func readView(ctx context.Context, tx pgx.Tx, goal string, version int64, source
 	}
 	view.Weeks = make([]Week, len(cal.Weeks))
 	for i, week := range cal.Weeks {
-		view.Weeks[i] = Week{WeekHeader: week, Items: []Item{}}
+		view.Weeks[i] = Week{
+			WeekHeader: week,
+			Items:      []Item{},
+		}
 	}
 	if err := readItems(ctx, tx, source.actor, &view); err != nil {
 		return View{}, err
@@ -408,7 +422,10 @@ func readItems(ctx context.Context, tx pgx.Tx, actor string, view *View) error {
 			return err
 		}
 		if verdict != nil && gradedAt != nil {
-			item.Assessment = &Assessment{Verdict: *verdict, GradedAt: *gradedAt}
+			item.Assessment = &Assessment{
+				Verdict:  *verdict,
+				GradedAt: *gradedAt,
+			}
 		}
 		view.Weeks[week-1].Items = append(view.Weeks[week-1].Items, item)
 	}

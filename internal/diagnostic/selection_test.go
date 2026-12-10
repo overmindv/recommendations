@@ -11,7 +11,12 @@ func testID(n int) string {
 }
 
 func item(task, version, topic, minutes int) Candidate {
-	return Candidate{TaskID: testID(task), VersionID: testID(version), TopicID: testID(topic), Minutes: minutes}
+	return Candidate{
+		TaskID:    testID(task),
+		VersionID: testID(version),
+		TopicID:   testID(topic),
+		Minutes:   minutes,
+	}
 }
 
 func TestSelectCoversDistinctTopics(t *testing.T) {
@@ -33,7 +38,11 @@ func TestSelectCoversDistinctTopics(t *testing.T) {
 	for range 2 {
 		got, err := Select(scope, candidates, MaxMinutes)
 		if err != nil || !slices.Equal(got.Tasks, want) || got.EstimatedMinutes != 14 ||
-			got.StopRule != (StopRule{PolicyVersion: PolicyVersion, MaxTasks: 4, BudgetMinutes: 20}) {
+			got.StopRule != (StopRule{
+				PolicyVersion: PolicyVersion,
+				MaxTasks:      4,
+				BudgetMinutes: 20,
+			}) {
 			t.Fatal("unexpected selection:", got, err)
 		}
 		slices.Reverse(candidates)
@@ -43,7 +52,10 @@ func TestSelectCoversDistinctTopics(t *testing.T) {
 func TestSelectRespectsBudgetAndScarcity(t *testing.T) {
 	t.Parallel()
 
-	scope := Scope{Targets: []string{testID(1)}, Prerequisites: []string{testID(2)}}
+	scope := Scope{
+		Targets:       []string{testID(1)},
+		Prerequisites: []string{testID(2)},
+	}
 	targetTask := item(11, 21, 1, 7)
 	prereqTask := item(12, 22, 2, 3)
 	for _, tc := range []struct {
@@ -74,21 +86,33 @@ func TestSelectRespectsBudgetAndScarcity(t *testing.T) {
 func TestSelectRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 
-	valid := Scope{Targets: []string{testID(1)}}
+	valid := Scope{
+		Targets: []string{testID(1)},
+	}
 	for _, tc := range []struct {
 		scope  Scope
 		budget int
 		rows   []Candidate
 	}{
 		{Scope{}, 10, nil},
-		{Scope{Targets: valid.Targets, Prerequisites: valid.Targets}, 10, nil},
-		{Scope{Targets: slices.Repeat(valid.Targets, MaxTopics+1)}, 10, nil},
+		{Scope{
+			Targets:       valid.Targets,
+			Prerequisites: valid.Targets,
+		}, 10, nil},
+		{Scope{
+			Targets: slices.Repeat(valid.Targets, MaxTopics+1),
+		}, 10, nil},
 		{valid, 0, nil},
 		{valid, 21, nil},
 		{valid, 10, make([]Candidate, MaxCandidates+1)},
 		{valid, 10, []Candidate{item(11, 21, 2, 3)}},
 		{valid, 10, []Candidate{item(11, 21, 1, -1)}},
-		{valid, 10, []Candidate{{TaskID: "invalid", VersionID: testID(21), TopicID: testID(1), Minutes: 1}}},
+		{valid, 10, []Candidate{{
+			TaskID:    "invalid",
+			VersionID: testID(21),
+			TopicID:   testID(1),
+			Minutes:   1,
+		}}},
 	} {
 		if _, err := Select(tc.scope, tc.rows, tc.budget); err != ErrInvalidSelection {
 			t.Fatal("invalid input accepted:", err)

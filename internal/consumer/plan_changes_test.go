@@ -22,7 +22,10 @@ func TestPostgresPlanChangesCoalesceAcceptedEvidence(t *testing.T) {
 	}()
 	batch := &pgx.Batch{}
 	batch.Queue("INSERT INTO learner_availability (user_id,weekly_minutes,timezone) VALUES ($1,120,'UTC')", actor)
-	for _, entry := range []struct{ goal, topic string }{{goal, id(41)}, {unrelated, id(42)}} {
+	for _, entry := range []struct {
+		goal  string
+		topic string
+	}{{goal, id(41)}, {unrelated, id(42)}} {
 		batch.Queue(`INSERT INTO learner_goals (id,user_id,title,target_topics,weekly_minutes,active,preferences)
 			VALUES ($1,$2,'Goal',ARRAY[$3::uuid],60,true,'{}')`, entry.goal, actor, entry.topic)
 		batch.Queue(`INSERT INTO study_plan_versions (goal_id,version,goal_version,availability_version,reserved_minutes,target_topics,
@@ -35,8 +38,11 @@ func TestPostgresPlanChangesCoalesceAcceptedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	baselines, err := mastery.NewPostgres(ctx, pool, mastery.Policy{
-		Revision: id(75), Algorithm: mastery.AlgorithmVersion,
-		GapMaxBPS: 2500, DemonstratedBPS: 7500, MinWeightedTasks: 1,
+		Revision:         id(75),
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        2500,
+		DemonstratedBPS:  7500,
+		MinWeightedTasks: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +131,11 @@ func TestPostgresPlanChangesCoalesceAcceptedEvidence(t *testing.T) {
 	}
 	last := outcomeFixture(ns, 24, 25, 3, 26)
 	msg := decodeMessage(evidenceRecord(t, TasksTopic, last.AggregateID, origin+1, last), activity.DefaultLearningTopic)
-	if err := store.apply(ctx, []message{msg, {topic: TasksTopic, offset: -1, reject: invalidEvent}}); err == nil {
+	if err := store.apply(ctx, []message{msg, {
+		topic:  TasksTopic,
+		offset: -1,
+		reject: invalidEvent,
+	}}); err == nil {
 		t.Fatal("evidence and rebuild schedule did not roll back together")
 	}
 	assertRevision(2)
@@ -211,8 +221,13 @@ func BenchmarkPlanChangesBatch(b *testing.B) {
 
 			store := NewPostgres(pool)
 			if tc.enabled {
-				policy := mastery.Policy{Revision: fixtureID(ns, 75), Algorithm: mastery.AlgorithmVersion,
-					GapMaxBPS: 2500, DemonstratedBPS: 7500, MinWeightedTasks: 1}
+				policy := mastery.Policy{
+					Revision:         fixtureID(ns, 75),
+					Algorithm:        mastery.AlgorithmVersion,
+					GapMaxBPS:        2500,
+					DemonstratedBPS:  7500,
+					MinWeightedTasks: 1,
+				}
 				baselines, err := mastery.NewPostgres(ctx, pool, policy)
 				if err != nil {
 					b.Fatal(err)

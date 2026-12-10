@@ -62,12 +62,19 @@ func TestPostgresLearnerGoalLifecycle(t *testing.T) {
 	if items, err := store.List(ctx, actor); err != nil || len(items) != 0 {
 		t.Fatal("new learner already has goals", err)
 	}
-	in := AvailabilityInput{WeeklyMinutes: 120, Timezone: "America/Los_Angeles"}
-	availability, err := store.SaveAvailability(ctx, actor, Write{RequestID: testID(10)}, in)
+	in := AvailabilityInput{
+		WeeklyMinutes: 120,
+		Timezone:      "America/Los_Angeles",
+	}
+	availability, err := store.SaveAvailability(ctx, actor, Write{
+		RequestID: testID(10),
+	}, in)
 	if err != nil || availability.Version != 1 || availability.Timezone != in.Timezone {
 		t.Fatal("availability was not stored", availability, err)
 	}
-	if _, saveErr := foreignStore.SaveAvailability(ctx, foreign, Write{RequestID: testID(10)}, in); saveErr != nil {
+	if _, saveErr := foreignStore.SaveAvailability(ctx, foreign, Write{
+		RequestID: testID(10),
+	}, in); saveErr != nil {
 		t.Fatal("request IDs should be scoped to owner", saveErr)
 	}
 	goal := validGoal()
@@ -136,7 +143,9 @@ func TestPostgresConcurrentAllocations(t *testing.T) {
 
 	store, actor := testStore(t)
 	ctx := t.Context()
-	if _, err := store.SaveAvailability(ctx, actor, Write{RequestID: testID(21)}, AvailabilityInput{110, "UTC"}); err != nil {
+	if _, err := store.SaveAvailability(ctx, actor, Write{
+		RequestID: testID(21),
+	}, AvailabilityInput{110, "UTC"}); err != nil {
 		t.Fatal(err)
 	}
 	start := make(chan struct{})
@@ -170,7 +179,12 @@ func TestPostgresConcurrentAllocations(t *testing.T) {
 	if _, err := store.Create(ctx, actor, testID(25), first.goal.Input); err != nil {
 		t.Fatal("deactivation did not release the budget", err)
 	}
-	if _, err := store.Create(ctx, actor, testID(26), Input{Title: "Вторая тема", TargetTopics: []string{testID(3)}, Active: true, WeeklyMinutes: 40}); err != nil {
+	if _, err := store.Create(ctx, actor, testID(26), Input{
+		Title:         "Вторая тема",
+		TargetTopics:  []string{testID(3)},
+		Active:        true,
+		WeeklyMinutes: 40,
+	}); err != nil {
 		t.Fatal("second active goal within budget should be accepted", err)
 	}
 }
@@ -182,7 +196,9 @@ func TestPostgresConcurrentVersionsAndExpiry(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	store.now = func() time.Time { return now }
-	if _, err := store.SaveAvailability(ctx, actor, Write{RequestID: testID(30)}, AvailabilityInput{180, "UTC"}); err != nil {
+	if _, err := store.SaveAvailability(ctx, actor, Write{
+		RequestID: testID(30),
+	}, AvailabilityInput{180, "UTC"}); err != nil {
 		t.Fatal(err)
 	}
 	in := validGoal()

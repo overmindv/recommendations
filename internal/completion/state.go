@@ -26,5 +26,8 @@ func (s State) Advance(verified bool) (State, goalcompletion.Type, error) {
 		kind = goalcompletion.Completed
 	}
 
-	return State{Version: s.Version + 1, Verified: verified}, kind, nil
+	return State{
+		Version:  s.Version + 1,
+		Verified: verified,
+	}, kind, nil
 }

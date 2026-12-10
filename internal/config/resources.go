@@ -31,9 +31,12 @@ func loadResources(cfg Config) (Resources, error) {
 		return Resources{}, err
 	}
 	r := Resources{
-		Enabled: true, TasksURL: strings.TrimSpace(os.Getenv("TASKS_RESOURCE_URL")),
-		TasksToken: os.Getenv("TASKS_RESOURCE_TOKEN"), ContentAddress: strings.TrimSpace(os.Getenv("CONTENT_CATALOG_ADDRESS")),
-		ContentToken: os.Getenv("CONTENT_GRPC_CATALOG_TOKEN"), MaterialTopic: strings.TrimSpace(os.Getenv("KAFKA_CONTENT_MATERIAL_TOPIC")),
+		Enabled:        true,
+		TasksURL:       strings.TrimSpace(os.Getenv("TASKS_RESOURCE_URL")),
+		TasksToken:     os.Getenv("TASKS_RESOURCE_TOKEN"),
+		ContentAddress: strings.TrimSpace(os.Getenv("CONTENT_CATALOG_ADDRESS")),
+		ContentToken:   os.Getenv("CONTENT_GRPC_CATALOG_TOKEN"),
+		MaterialTopic:  strings.TrimSpace(os.Getenv("KAFKA_CONTENT_MATERIAL_TOPIC")),
 	}
 	if r.MaterialTopic == "" {
 		r.MaterialTopic = defaultMaterialTopic
@@ -80,7 +83,10 @@ func kafkaOptions(production bool) ([]kgo.Opt, error) {
 	}
 	opts := make([]kgo.Opt, 0, 2)
 	if encrypted {
-		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: serverName,
+		}
 		if ca != "" {
 			pem, err := os.ReadFile(ca) //nolint:gosec // Путь к CA задает оператор при запуске.
 			if err != nil {
@@ -104,11 +110,20 @@ func kafkaOptions(production bool) ([]kgo.Opt, error) {
 	switch mechanism {
 	case "":
 	case "PLAIN":
-		opts = append(opts, kgo.SASL(plain.Auth{User: user, Pass: password}.AsMechanism()))
+		opts = append(opts, kgo.SASL(plain.Auth{
+			User: user,
+			Pass: password,
+		}.AsMechanism()))
 	case "SCRAM-SHA-256":
-		opts = append(opts, kgo.SASL(scram.Auth{User: user, Pass: password}.AsSha256Mechanism()))
+		opts = append(opts, kgo.SASL(scram.Auth{
+			User: user,
+			Pass: password,
+		}.AsSha256Mechanism()))
 	case "SCRAM-SHA-512":
-		opts = append(opts, kgo.SASL(scram.Auth{User: user, Pass: password}.AsSha512Mechanism()))
+		opts = append(opts, kgo.SASL(scram.Auth{
+			User: user,
+			Pass: password,
+		}.AsSha512Mechanism()))
 	default:
 		return nil, errors.New("unsupported Kafka SASL mechanism")
 	}

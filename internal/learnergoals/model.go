@@ -148,7 +148,10 @@ func normalize(in Input) (Input, error) {
 	}
 	in.SelfAssessments = make([]SelfAssessment, 0, len(in.TargetTopics))
 	for _, id := range in.TargetTopics {
-		in.SelfAssessments = append(in.SelfAssessments, SelfAssessment{TopicID: id, Level: levels[id]})
+		in.SelfAssessments = append(in.SelfAssessments, SelfAssessment{
+			TopicID: id,
+			Level:   levels[id],
+		})
 	}
 	in.Languages = append([]string{}, in.Languages...)
 	in.Formats = append([]string{}, in.Formats...)

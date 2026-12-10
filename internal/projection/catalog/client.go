@@ -98,7 +98,10 @@ func (c *Client) read(ctx context.Context, path string, params url.Values, out a
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("catalog page returned HTTP %d", resp.StatusCode)
 	}
-	limited := &io.LimitedReader{R: resp.Body, N: maxPageBytes + 1}
+	limited := &io.LimitedReader{
+		R: resp.Body,
+		N: maxPageBytes + 1,
+	}
 	decoder := json.NewDecoder(limited)
 	if err := decoder.Decode(out); err != nil {
 		return errors.New("invalid source catalog JSON")

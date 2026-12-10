@@ -144,7 +144,10 @@ func TestAuditRejectsForbiddenResourcesAndBrokenGraph(t *testing.T) {
 	}
 	items := plan.Weeks[0].Items
 	items[0].RevisionID = scopedID("revision:arrays-note", "v2")
-	items[1].Decision.Alternative = &planner.StudyAlternative{ResourceKey: items[2].ResourceKey, Minutes: items[2].Minutes}
+	items[1].Decision.Alternative = &planner.StudyAlternative{
+		ResourceKey: items[2].ResourceKey,
+		Minutes:     items[2].Minutes,
+	}
 	items[3].RequiresCheck = nil
 	items[2], items[3] = items[3], items[2]
 	stats := auditPlan(s, plan)
@@ -186,14 +189,23 @@ func TestAuditUsesActualCalendarBudget(t *testing.T) {
 }
 
 func singleStepPlan(s snapshot, entry candidate) planner.LearningPlan {
-	plan := planner.LearningPlan{Timezone: s.calendar.Timezone, WeeklyMinutes: s.calendar.WeeklyMinutes}
+	plan := planner.LearningPlan{
+		Timezone:      s.calendar.Timezone,
+		WeeklyMinutes: s.calendar.WeeklyMinutes,
+	}
 	for _, week := range s.calendar.Weeks {
-		plan.Weeks = append(plan.Weeks, planner.LearningWeek{StudyWeek: week})
+		plan.Weeks = append(plan.Weeks, planner.LearningWeek{
+			StudyWeek: week,
+		})
 	}
 	plan.Weeks[0].PlannedMinutes = entry.item.Minutes
 	plan.Weeks[0].Items = []planner.StudyItem{{
-		Ranked: ranking.Ranked{ResourceKey: entry.item.ResourceKey, TopicID: entry.item.TopicID, Minutes: entry.item.Minutes},
-		Stage:  entry.spec.Stage,
+		Ranked: ranking.Ranked{
+			ResourceKey: entry.item.ResourceKey,
+			TopicID:     entry.item.TopicID,
+			Minutes:     entry.item.Minutes,
+		},
+		Stage: entry.spec.Stage,
 	}}
 
 	return plan
@@ -209,7 +221,10 @@ func TestStaticUnitRollsBackPartialWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	unit := d.Curriculum[0]
-	week := planner.LearningWeek{StudyWeek: s.calendar.Weeks[0], PlannedMinutes: 3}
+	week := planner.LearningWeek{
+		StudyWeek:      s.calendar.Weeks[0],
+		PlannedMinutes: 3,
+	}
 	week.CapacityMinutes = 15
 	weeks := []planner.LearningWeek{week}
 	_, gap, placed := placeUnit(weeks, 0, s, scopedID("topic", unit.Topic), unit.Sequence, nil)
@@ -227,7 +242,12 @@ func TestExpertReviewDoesNotChangePlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row.ExpertReview = &expertReview{Rubric: "test", ReviewedAt: row.AsOf.Add(time.Hour), Adaptive: 1, Static: 5}
+	row.ExpertReview = &expertReview{
+		Rubric:     "test",
+		ReviewedAt: row.AsOf.Add(time.Hour),
+		Adaptive:   1,
+		Static:     5,
+	}
 	if validateErr := c.validateScenario(row); validateErr != nil {
 		t.Fatal(validateErr)
 	}
@@ -255,7 +275,10 @@ func TestEvaluationInvalidDatasetAndRegressions(t *testing.T) {
 	}
 	d, _ := fixtureData(t)
 	d.Cases[0].Expect.Checks = nil
-	d.Cases[0].Expect.Gaps = []gap{{Topic: "arrays", Reason: "missing_resource"}}
+	d.Cases[0].Expect.Gaps = []gap{{
+		Topic:  "arrays",
+		Reason: "missing_resource",
+	}}
 	raw, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)

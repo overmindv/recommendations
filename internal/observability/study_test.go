@@ -39,7 +39,9 @@ func TestStudyMetricCardinalityAndPrivateError(t *testing.T) {
 	t.Parallel()
 
 	var logs bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	}))
 	m := NewStudy(log, "v1", "previous", false)
 	count := func() int {
 		t.Helper()

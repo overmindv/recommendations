@@ -34,7 +34,11 @@ type Service struct {
 }
 
 func NewService(store *Postgres, builder DraftBuilder) *Service {
-	return &Service{store: store, builder: builder, slots: make(chan struct{}, 4)}
+	return &Service{
+		store:   store,
+		builder: builder,
+		slots:   make(chan struct{}, 4),
+	}
 }
 
 func (s Service) WithLiveCatalog(access StepAvailability, maxAge time.Duration) *Service {
@@ -129,7 +133,9 @@ func (s *Service) Current(ctx context.Context, actor, goal string) (View, error)
 		return View{}, err
 	}
 
-	return restrictCatalog(view, Freshness{Status: unavailableCatalog}), nil
+	return restrictCatalog(view, Freshness{
+		Status: unavailableCatalog,
+	}), nil
 }
 
 func (s *Service) Explain(ctx context.Context, actor, goal string, version int64) (Explanation, error) {

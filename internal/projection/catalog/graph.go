@@ -96,7 +96,9 @@ func validateGraph(ctx context.Context, tx pgx.Tx, generation int64) error {
 		return err
 	}
 	defer rows.Close()
-	g := graph{nodes: make(map[[16]byte]int)}
+	g := graph{
+		nodes: make(map[[16]byte]int),
+	}
 	n := 0
 	for rows.Next() {
 		n++

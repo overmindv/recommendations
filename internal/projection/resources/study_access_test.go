@@ -18,7 +18,9 @@ func (r accessLookup) lookup(_ context.Context, origin Origin, keys []lookupKey)
 		return nil, nil
 	}
 
-	return map[VersionKey]Candidate{r.key: {Key: r.key}}, nil
+	return map[VersionKey]Candidate{r.key: {
+		Key: r.key,
+	}}, nil
 }
 
 func (r accessLookup) materials(context.Context, []string) ([]Candidate, error) {
@@ -28,7 +30,10 @@ func (r accessLookup) materials(context.Context, []string) ([]Candidate, error) 
 func TestStudyStepNeedsConfirmationOfTheSavedRevision(t *testing.T) {
 	t.Parallel()
 
-	key := VersionKey{ID: resourceID, RevisionID: revisionID}
+	key := VersionKey{
+		ID:         resourceID,
+		RevisionID: revisionID,
+	}
 	for _, tc := range []struct {
 		name   string
 		kind   ranking.Kind
@@ -50,8 +55,17 @@ func TestStudyStepNeedsConfirmationOfTheSavedRevision(t *testing.T) {
 
 				return map[VersionKey]bool{keys[0]: allowed}, nil
 			})
-			source := &StudySource{eligibility: newEligibility(accessLookup{origin: tc.origin, key: key}, owner, owner)}
-			step := ranking.ResourceKey{Kind: tc.kind, ID: key.ID, RevisionID: key.RevisionID}
+			source := &StudySource{
+				eligibility: newEligibility(accessLookup{
+					origin: tc.origin,
+					key:    key,
+				}, owner, owner),
+			}
+			step := ranking.ResourceKey{
+				Kind:       tc.kind,
+				ID:         key.ID,
+				RevisionID: key.RevisionID,
+			}
 			if got, err := source.StudyStepAvailable(t.Context(), step, topicID); !got || err != nil {
 				t.Fatal("confirmed revision was not available:", got, err)
 			}

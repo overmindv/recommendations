@@ -14,8 +14,15 @@ func TestRetentionReopensExpiredCheck(t *testing.T) {
 	const interval = 24 * time.Hour
 	anchor := now.Add(-2 * interval)
 	dueAt := anchor.Add(interval)
-	scores := []Topic{{ID: "a", LastEvidenceAt: &anchor}}
-	check := &ReviewCheck{DueAt: dueAt, AssignedAt: dueAt, ExpiresAt: now}
+	scores := []Topic{{
+		ID:             "a",
+		LastEvidenceAt: &anchor,
+	}}
+	check := &ReviewCheck{
+		DueAt:      dueAt,
+		AssignedAt: dueAt,
+		ExpiresAt:  now,
+	}
 	checks := map[string]*ReviewCheck{"a": check}
 	active := reviewTopics(scores, checks, now.Add(-time.Microsecond), interval, true)[0]
 	expired := reviewTopics(scores, checks, now, interval, true)[0]
@@ -50,7 +57,13 @@ func BenchmarkRetentionRead(b *testing.B) {
 		b.Fatal(err)
 	}
 	policy := samplePolicy()
-	retention := &Retention{baseline: &Postgres{policy: policy}, interval: 24 * time.Hour, now: func() time.Time { return until }}
+	retention := &Retention{
+		baseline: &Postgres{
+			policy: policy,
+		},
+		interval: 24 * time.Hour,
+		now:      func() time.Time { return until },
+	}
 	b.Run("evidence_and_mastery", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

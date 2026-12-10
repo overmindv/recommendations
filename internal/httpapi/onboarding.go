@@ -28,7 +28,10 @@ type onboardingHandler struct {
 }
 
 func RegisterOnboarding(router Router, token string, store learnergoals.Store) {
-	handler := onboardingHandler{store: store, now: time.Now}
+	handler := onboardingHandler{
+		store: store,
+		now:   time.Now,
+	}
 	expected := sha256.Sum256([]byte(token))
 	handle := func(route string, requiresStore bool, fn http.HandlerFunc) {
 		endpoint := http.TimeoutHandler(fn, 4*time.Second, `{"code":"SERVICE_UNAVAILABLE","message":"Service unavailable"}`)
@@ -77,9 +80,16 @@ type goalView struct {
 }
 
 func presentGoal(goal learnergoals.Goal, now time.Time) goalView {
-	view := goalView{Goal: goal, Skills: make([]topicSkill, 0, len(goal.TargetTopics)), Feasibility: feasibilityNotEvaluated}
+	view := goalView{
+		Goal:        goal,
+		Skills:      make([]topicSkill, 0, len(goal.TargetTopics)),
+		Feasibility: feasibilityNotEvaluated,
+	}
 	for _, id := range goal.TargetTopics {
-		view.Skills = append(view.Skills, topicSkill{TopicID: id, State: "unknown"})
+		view.Skills = append(view.Skills, topicSkill{
+			TopicID: id,
+			State:   "unknown",
+		})
 	}
 	if goal.DeadlinePassed(now) {
 		view.Feasibility = feasibilityInfeasible
@@ -96,7 +106,9 @@ func (h onboardingHandler) getProfile(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		writeOnboardingError(w, err)
 	} else {
-		writeJSON(w, http.StatusOK, profileView{Availability: &result})
+		writeJSON(w, http.StatusOK, profileView{
+			Availability: &result,
+		})
 	}
 }
 
@@ -112,7 +124,9 @@ func (h onboardingHandler) saveProfile(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	writeJSON(w, http.StatusOK, profileView{Availability: &result})
+	writeJSON(w, http.StatusOK, profileView{
+		Availability: &result,
+	})
 }
 
 func (h onboardingHandler) listGoals(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +199,9 @@ func onboardingWrite(w http.ResponseWriter, r *http.Request, minVersion int64) (
 
 		return learnergoals.Write{}, false
 	}
-	result := learnergoals.Write{RequestID: keys[0]}
+	result := learnergoals.Write{
+		RequestID: keys[0],
+	}
 	if minVersion == -1 && len(versions) == 0 {
 		return result, true
 	}

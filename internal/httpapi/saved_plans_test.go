@@ -50,8 +50,12 @@ func TestSavedPlanTransportAuthAndRevisionCodes(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterSavedPlans(mux, "token", s)
 	cases := []struct {
-		method, path, token, actor, body string
-		status                           int
+		method string
+		path   string
+		token  string
+		actor  string
+		body   string
+		status int
 	}{
 		{http.MethodGet, "/v1/learning-plans/" + id, "", "", "", 403},
 		{http.MethodGet, "/v1/learning-plans/" + id, "token", "", "", 404},

@@ -36,7 +36,11 @@ type RebuildWorker struct {
 }
 
 func NewRebuildWorker(store *Postgres, planner RebuildPlanner, log *slog.Logger) *RebuildWorker {
-	return &RebuildWorker{store: store, planner: planner, log: log}
+	return &RebuildWorker{
+		store:   store,
+		planner: planner,
+		log:     log,
+	}
 }
 
 func (w RebuildWorker) WithMetrics(metrics *observability.Study) *RebuildWorker {

@@ -51,8 +51,9 @@ type Source interface {
 	Page(context.Context, Manifest, int64) (Page, error)
 }
 type Client struct {
-	url, token string
-	http       *http.Client
+	url   string
+	token string
+	http  *http.Client
 }
 
 func NewClient(address, token string) (*Client, error) {
@@ -65,7 +66,14 @@ func NewClient(address, token string) (*Client, error) {
 		return nil, ErrSnapshot
 	}
 
-	return &Client{url: strings.TrimRight(address, "/"), token: token, http: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{
+		url:   strings.TrimRight(address, "/"),
+		token: token,
+		http: &http.Client{
+			Timeout:       8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
 }
 func (c *Client) get(ctx context.Context, path string, target any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+path, nil)

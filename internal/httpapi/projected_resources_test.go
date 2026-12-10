@@ -48,7 +48,10 @@ func TestProjectedPracticeUsesOwnerEstimateAndChecksBeforeReturning(t *testing.T
 			return tasks, nil
 		},
 		verify: func(origin resources.Origin, keys []resources.VersionKey) (map[resources.VersionKey]resources.Candidate, error) {
-			key := resources.VersionKey{ID: taskFixtureID, RevisionID: revisionFixtureID}
+			key := resources.VersionKey{
+				ID:         taskFixtureID,
+				RevisionID: revisionFixtureID,
+			}
 			if origin != resources.Tasks || len(keys) != 1 || keys[0] != key {
 				t.Error("wrong task versions checked:", origin, keys)
 			}
@@ -56,7 +59,9 @@ func TestProjectedPracticeUsesOwnerEstimateAndChecksBeforeReturning(t *testing.T
 				return nil, nil
 			}
 
-			return map[resources.VersionKey]resources.Candidate{key: {Key: key}}, nil
+			return map[resources.VersionKey]resources.Candidate{key: {
+				Key: key,
+			}}, nil
 		},
 	}
 	mux := http.NewServeMux()
@@ -88,9 +93,18 @@ func TestOutlineAppendsCheckedContentOutsideThePrompt(t *testing.T) {
 
 	const title = "Project note from Content"
 	minutes := 13
-	catalog := resourceCatalogStub{materials: []resources.Candidate{
-		{Key: resources.VersionKey{ID: materialFixtureID, RevisionID: revisionFixtureID}, Title: title, EstimatedMinutes: &minutes},
-	}}
+	catalog := resourceCatalogStub{
+		materials: []resources.Candidate{
+			{
+				Key: resources.VersionKey{
+					ID:         materialFixtureID,
+					RevisionID: revisionFixtureID,
+				},
+				Title:            title,
+				EstimatedMinutes: &minutes,
+			},
+		},
+	}
 	engine := aiplan.New(outlineProvider(func(_ context.Context, prompt []byte) ([]int, error) {
 		if strings.Contains(string(prompt), title) {
 			t.Error("local material sent to the external provider")
@@ -126,23 +140,45 @@ func TestSavedPlanHidesUnavailableResourcesWithoutMutatingStoredHistory(t *testi
 	t.Parallel()
 
 	minutes := 13
-	plan := savedplans.Plan{ID: actor, Revision: 1, Document: savedplans.Document{
-		Tasks: []savedplans.Task{{ID: taskFixtureID, VersionID: revisionFixtureID, Title: "Archived task"}},
-		Materials: []savedplans.Material{
-			{ID: materialref.Encode(materialFixtureID, revisionFixtureID), Title: "Stored draft-like title", Status: "DONE"},
-			{ID: "python", Title: "External reference", URL: "https://docs.python.org/", Status: "TODO"},
+	plan := savedplans.Plan{
+		ID:       actor,
+		Revision: 1,
+		Document: savedplans.Document{
+			Tasks: []savedplans.Task{{
+				ID:        taskFixtureID,
+				VersionID: revisionFixtureID,
+				Title:     "Archived task",
+			}},
+			Materials: []savedplans.Material{
+				{
+					ID:     materialref.Encode(materialFixtureID, revisionFixtureID),
+					Title:  "Stored draft-like title",
+					Status: "DONE",
+				},
+				{
+					ID:     "python",
+					Title:  "External reference",
+					URL:    "https://docs.python.org/",
+					Status: "TODO",
+				},
+			},
 		},
-	}}
-	store := &planReadStub{Plan: plan}
-	catalog := resourceCatalogStub{verify: func(origin resources.Origin, keys []resources.VersionKey) (map[resources.VersionKey]resources.Candidate, error) {
-		if origin == resources.Tasks {
-			return nil, resources.ErrUnavailable
-		}
+	}
+	store := &planReadStub{
+		Plan: plan,
+	}
+	catalog := resourceCatalogStub{
+		verify: func(origin resources.Origin, keys []resources.VersionKey) (map[resources.VersionKey]resources.Candidate, error) {
+			if origin == resources.Tasks {
+				return nil, resources.ErrUnavailable
+			}
 
-		return map[resources.VersionKey]resources.Candidate{keys[0]: {
-			Title: "Confirmed material", EstimatedMinutes: &minutes,
-		}}, nil
-	}}
+			return map[resources.VersionKey]resources.Candidate{keys[0]: {
+				Title:            "Confirmed material",
+				EstimatedMinutes: &minutes,
+			}}, nil
+		},
+	}
 	mux := http.NewServeMux()
 	RegisterVerifiedSavedPlans(mux, token, store, catalog)
 	req := httptest.NewRequest(http.MethodGet, "/v1/learning-plans/"+plan.ID, nil)

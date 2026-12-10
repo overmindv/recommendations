@@ -47,5 +47,8 @@ func ReadPlanningEvidence(ctx context.Context, tx pgx.Tx, actor string, topics [
 		return PlanningEvidence{}, err
 	}
 
-	return PlanningEvidence{Topics: scores, Watermark: sha256.Sum256(doc)}, nil
+	return PlanningEvidence{
+		Topics:    scores,
+		Watermark: sha256.Sum256(doc),
+	}, nil
 }

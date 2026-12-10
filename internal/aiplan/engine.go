@@ -42,7 +42,14 @@ type Engine struct {
 }
 
 func New(providers ...Provider) *Engine {
-	return &Engine{providers: providers, cache: map[[32]byte]entry{}, running: map[[32]byte]*flight{}, users: map[string]quota{}, slots: make(chan struct{}, 2), now: time.Now}
+	return &Engine{
+		providers: providers,
+		cache:     map[[32]byte]entry{},
+		running:   map[[32]byte]*flight{},
+		users:     map[string]quota{},
+		slots:     make(chan struct{}, 2),
+		now:       time.Now,
+	}
 }
 
 type compactSkill struct {
@@ -77,7 +84,14 @@ func compact(in planner.Request, pool planner.Plan) ([]byte, []planner.Item) {
 	for _, t := range in.Topics {
 		names[t.ID] = t.Title
 	}
-	c := compactInput{Goal: in.Goal, Minutes: in.Minutes, Sessions: max(1, in.SessionCount), Partial: in.InputTruncated, Skills: []compactSkill{}, Candidates: []compactTask{}}
+	c := compactInput{
+		Goal:       in.Goal,
+		Minutes:    in.Minutes,
+		Sessions:   max(1, in.SessionCount),
+		Partial:    in.InputTruncated,
+		Skills:     []compactSkill{},
+		Candidates: []compactTask{},
+	}
 	for i, s := range pool.TopicInsights {
 		skills[s.TopicID] = i + 1
 		c.Skills = append(c.Skills, compactSkill{i + 1, short(names[s.TopicID], 80), s.AcceptedTasks, s.FailedTasks, s.RecommendedDifficulty, s.IsTarget})
@@ -155,7 +169,10 @@ func (e *Engine) Build(ctx context.Context, in planner.Request, actor string) (p
 	counts := map[string]int{}
 	used := map[int]bool{}
 	for n := 1; n <= base.RequestedSessions; n++ {
-		session := planner.Session{Number: n, Items: []planner.Item{}}
+		session := planner.Session{
+			Number: n,
+			Items:  []planner.Item{},
+		}
 		for _, id := range order {
 			item := items[id-1]
 			if used[id] || session.TotalMinutes+item.EstimatedMinutes > in.Minutes || len(session.Items) >= planner.MaxItems {
@@ -246,7 +263,9 @@ func (e *Engine) cachedOrder(ctx context.Context, key [32]byte, actor string, da
 	}
 	q.count++
 	e.users[actor] = q
-	f := &flight{done: make(chan struct{})}
+	f := &flight{
+		done: make(chan struct{}),
+	}
 	e.running[key] = f
 	e.mu.Unlock()
 	defer func() { e.mu.Lock(); delete(e.running, key); close(f.done); e.mu.Unlock(); <-e.slots }()
@@ -264,7 +283,10 @@ func (e *Engine) cachedOrder(ctx context.Context, key [32]byte, actor string, da
 					break
 				}
 			}
-			e.cache[key] = entry{order: order, expires: e.now().Add(15 * time.Minute)}
+			e.cache[key] = entry{
+				order:   order,
+				expires: e.now().Add(15 * time.Minute),
+			}
 			f.order = order
 			f.ok = true
 			e.mu.Unlock()

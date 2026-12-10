@@ -19,7 +19,9 @@ import (
 type availableCatalog struct{}
 
 func (availableCatalog) VerifyVersions(_ context.Context, _ resources.Origin, keys []resources.VersionKey) (map[resources.VersionKey]resources.Candidate, error) {
-	return map[resources.VersionKey]resources.Candidate{keys[0]: {Key: keys[0]}}, nil
+	return map[resources.VersionKey]resources.Candidate{keys[0]: {
+		Key: keys[0],
+	}}, nil
 }
 
 func activityPool(t *testing.T) *pgxpool.Pool {

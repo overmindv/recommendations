@@ -58,7 +58,9 @@ func performOnboarding(t *testing.T, mux *http.ServeMux, r *http.Request, status
 func TestOnboardingGuards(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	type unusedStore struct{ learnergoals.Store }
+	type unusedStore struct {
+		learnergoals.Store
+	}
 	RegisterOnboarding(mux, token, unusedStore{})
 	r := onboardingRequest(http.MethodGet, learnerProfile, actor, "", 0, "")
 	r.Header.Add("X-User-ID", actor)
@@ -89,9 +91,13 @@ func TestOnboardingDeadlineAndSkills(t *testing.T) {
 	goal := learnergoals.Goal{
 		Timezone: "America/Los_Angeles",
 		Input: learnergoals.Input{
-			Deadline: "2026-11-18", TargetTopics: []string{onboardingTopic},
+			Deadline:     "2026-11-18",
+			TargetTopics: []string{onboardingTopic},
 			Preferences: learnergoals.Preferences{
-				SelfAssessments: []learnergoals.SelfAssessment{{TopicID: onboardingTopic, Level: "advanced"}},
+				SelfAssessments: []learnergoals.SelfAssessment{{
+					TopicID: onboardingTopic,
+					Level:   "advanced",
+				}},
 			},
 		},
 	}

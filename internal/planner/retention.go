@@ -27,7 +27,10 @@ func DueReviews(now time.Time, interval time.Duration, evidence []RetentionEvide
 		}
 		dueAt := row.LastEvidenceAt.UTC().Add(interval)
 		if !now.Before(dueAt) {
-			reviews = append(reviews, DueReview{TopicID: row.TopicID, DueAt: dueAt})
+			reviews = append(reviews, DueReview{
+				TopicID: row.TopicID,
+				DueAt:   dueAt,
+			})
 		}
 	}
 	slices.SortFunc(reviews, func(a, b DueReview) int {

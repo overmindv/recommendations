@@ -22,7 +22,10 @@ func loadMastery() (*mastery.Policy, error) {
 
 		return value, nil
 	}
-	p := &mastery.Policy{Revision: strings.TrimSpace(os.Getenv("RECOMMENDATIONS_MASTERY_POLICY_REVISION")), Algorithm: mastery.AlgorithmVersion}
+	p := &mastery.Policy{
+		Revision:  strings.TrimSpace(os.Getenv("RECOMMENDATIONS_MASTERY_POLICY_REVISION")),
+		Algorithm: mastery.AlgorithmVersion,
+	}
 	if p.GapMaxBPS, err = parse("RECOMMENDATIONS_MASTERY_GAP_MAX_BPS"); err != nil {
 		return nil, err
 	}

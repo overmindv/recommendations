@@ -179,7 +179,11 @@ func applyEvents(ctx context.Context, tx pgx.Tx, state checkpoint, incoming []Ev
 
 	records := make(map[string]Record, len(events))
 	for _, event := range events {
-		identity := eventIdentity{ID: event.ID, Version: event.Record.Version, Fingerprint: event.Fingerprint}
+		identity := eventIdentity{
+			ID:          event.ID,
+			Version:     event.Record.Version,
+			Fingerprint: event.Fingerprint,
+		}
 		if existing, ok := byID[event.ID]; ok {
 			if existing != identity {
 				return errEventConflict

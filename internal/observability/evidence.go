@@ -37,7 +37,8 @@ func (m *Study) registerEvidence() {
 		Buckets: []float64{.1, .5, 1, 5, 15, 30, 60, 120, 300, 900, 3600, 21600},
 	}, []string{sourceLabel})
 	failures := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "recommendations_learning_evidence_failures_total", Help: "Learning evidence failures by stage.",
+		Name: "recommendations_learning_evidence_failures_total",
+		Help: "Learning evidence failures by stage.",
 	}, []string{"stage"})
 	m.registry.MustRegister(committed, lag, failures)
 	for i, name := range evidenceNames {

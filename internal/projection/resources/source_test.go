@@ -18,10 +18,24 @@ func TestTaskSourceReadsPinnedSnapshotAndAvailability(t *testing.T) {
 	t.Parallel()
 
 	token := strings.Repeat("a", 32)
-	event := taskEnvelope{EventID: sourceEventID, EventType: "task.resource.updated", Schema: 1,
-		ID: resourceID, Version: 7, Time: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC),
-		Metadata: &taskMetadata{VersionID: revisionID, Title: "An exercise", Type: fixtureChoice, Level: "easy",
-			Topics: []taskTopic{{ID: topicID, Weight: 1}}}}
+	event := taskEnvelope{
+		EventID:   sourceEventID,
+		EventType: "task.resource.updated",
+		Schema:    1,
+		ID:        resourceID,
+		Version:   7,
+		Time:      time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC),
+		Metadata: &taskMetadata{
+			VersionID: revisionID,
+			Title:     "An exercise",
+			Type:      fixtureChoice,
+			Level:     "easy",
+			Topics: []taskTopic{{
+				ID:     topicID,
+				Weight: 1,
+			}},
+		},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			t.Error("resource credential missing")
@@ -48,7 +62,12 @@ func TestTaskSourceReadsPinnedSnapshotAndAvailability(t *testing.T) {
 			if r.Method != http.MethodPost || !strings.Contains(string(input), revisionID) {
 				t.Error("resource check did not use the exact revision")
 			}
-			_ = json.NewEncoder(w).Encode(taskAvailability{Resources: []taskVersionKey{{ID: resourceID, VersionID: revisionID}}})
+			_ = json.NewEncoder(w).Encode(taskAvailability{
+				Resources: []taskVersionKey{{
+					ID:        resourceID,
+					VersionID: revisionID,
+				}},
+			})
 		default:
 			t.Error("unexpected path:", r.URL.Path)
 		}
@@ -86,8 +105,14 @@ func TestTaskSourceChecksDiagnosticHistoryForExactVersions(t *testing.T) {
 		code int
 		keys []taskVersionKey
 	}{
-		{"eligible subset", http.StatusOK, []taskVersionKey{{ID: key.ID, VersionID: key.RevisionID}}},
-		{"unknown revision", http.StatusOK, []taskVersionKey{{ID: key.ID, VersionID: sourceEventID}}},
+		{"eligible subset", http.StatusOK, []taskVersionKey{{
+			ID:        key.ID,
+			VersionID: key.RevisionID,
+		}}},
+		{"unknown revision", http.StatusOK, []taskVersionKey{{
+			ID:        key.ID,
+			VersionID: sourceEventID,
+		}}},
 		{"owner unavailable", http.StatusServiceUnavailable, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,12 +127,20 @@ func TestTaskSourceChecksDiagnosticHistoryForExactVersions(t *testing.T) {
 				decoder := json.NewDecoder(r.Body)
 				decoder.DisallowUnknownFields()
 				if err := decoder.Decode(&got); err != nil || len(got.Resources) != 2 ||
-					got.Resources[0] != (taskVersionKey{ID: key.ID, VersionID: key.RevisionID}) ||
-					got.Resources[1] != (taskVersionKey{ID: other.ID, VersionID: other.RevisionID}) {
+					got.Resources[0] != (taskVersionKey{
+						ID:        key.ID,
+						VersionID: key.RevisionID,
+					}) ||
+					got.Resources[1] != (taskVersionKey{
+						ID:        other.ID,
+						VersionID: other.RevisionID,
+					}) {
 					t.Error("incorrect diagnostic versions:", got, err)
 				}
 				w.WriteHeader(tc.code)
-				_ = json.NewEncoder(w).Encode(taskAvailability{Resources: tc.keys})
+				_ = json.NewEncoder(w).Encode(taskAvailability{
+					Resources: tc.keys,
+				})
 			}))
 			defer server.Close()
 			client, err := NewTaskClient(server.URL, token)
@@ -158,7 +191,12 @@ func TestTaskSourceRejectsInvalidPagesAndForeignAvailability(t *testing.T) {
 		})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(taskAvailability{Resources: []taskVersionKey{{ID: topicID, VersionID: revisionID}}})
+		_ = json.NewEncoder(w).Encode(taskAvailability{
+			Resources: []taskVersionKey{{
+				ID:        topicID,
+				VersionID: revisionID,
+			}},
+		})
 	}))
 	defer server.Close()
 	client, err := NewTaskClient(server.URL, strings.Repeat("a", 32))
@@ -194,10 +232,24 @@ func TestTaskSourceDoesNotFollowRedirects(t *testing.T) {
 func TestMaterialEventModerationAndVersioning(t *testing.T) {
 	t.Parallel()
 
-	wire := activity.Event[activity.MaterialState]{EventID: sourceEventID, EventType: activity.MaterialCorrected,
-		SchemaVersion: activity.SchemaVersion, OccurredAt: time.Now(), AggregateID: resourceID, AggregateVersion: 12,
-		RevisionID: revisionID, Payload: activity.MaterialState{InvalidatedRevisionID: otherTopic,
-			Metadata: &activity.ResourceMetadata{Title: "Note", Type: fixtureNote, Format: "markdown", TopicIDs: []string{topicID}}}}
+	wire := activity.Event[activity.MaterialState]{
+		EventID:          sourceEventID,
+		EventType:        activity.MaterialCorrected,
+		SchemaVersion:    activity.SchemaVersion,
+		OccurredAt:       time.Now(),
+		AggregateID:      resourceID,
+		AggregateVersion: 12,
+		RevisionID:       revisionID,
+		Payload: activity.MaterialState{
+			InvalidatedRevisionID: otherTopic,
+			Metadata: &activity.ResourceMetadata{
+				Title:    "Note",
+				Type:     fixtureNote,
+				Format:   "markdown",
+				TopicIDs: []string{topicID},
+			},
+		},
+	}
 	encode := func() []byte {
 		t.Helper()
 		raw, err := json.Marshal(wire)
@@ -215,7 +267,10 @@ func TestMaterialEventModerationAndVersioning(t *testing.T) {
 		t.Fatal("event with wrong partition key accepted")
 	}
 	wire.EventType = activity.MaterialWithdrawn
-	wire.Payload = activity.MaterialState{Tombstone: true, InvalidatedRevisionID: revisionID}
+	wire.Payload = activity.MaterialState{
+		Tombstone:             true,
+		InvalidatedRevisionID: revisionID,
+	}
 	got, err := materialEvent([]byte(resourceID), encode())
 	if err != nil || got.Record.Metadata != nil || got.Record.Version != 12 {
 		t.Fatal(got, err)

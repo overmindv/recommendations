@@ -79,7 +79,11 @@ func protectedSteps(view View) []protectedStep {
 				continue
 			}
 			if item.ActivityStarted != nil || item.ActivityDone != nil || item.hasReceipt || item.observedGrade {
-				steps = append(steps, protectedStep{item: item, from: week.From, through: week.Through})
+				steps = append(steps, protectedStep{
+					item:    item,
+					from:    week.From,
+					through: week.Through,
+				})
 			}
 		}
 	}
@@ -133,7 +137,12 @@ func carryOrdinals(before View, after planner.LearningPlan) ([]int, []int, error
 				return nil, nil, ErrInvalid
 			}
 			ordinal++
-			destinations[item.ResourceKey] = itemDestination{item: item, ordinal: ordinal, from: week.From, through: week.Through}
+			destinations[item.ResourceKey] = itemDestination{
+				item:    item,
+				ordinal: ordinal,
+				from:    week.From,
+				through: week.Through,
+			}
 		}
 	}
 	oldOrd, newOrd := make([]int, 0, len(kept)), make([]int, 0, len(kept))
@@ -178,7 +187,10 @@ func saveRebuiltVersion(ctx context.Context, tx pgx.Tx, source Sources, view Vie
 			if step.item.observedGrade {
 				item := step.item
 				item.Ordinal = newOrd[i]
-				target := View{GoalID: view.GoalID, Version: version}
+				target := View{
+					GoalID:  view.GoalID,
+					Version: version,
+				}
 				if assessErr := recordAssessment(ctx, tx, source.actor, target, item); assessErr != nil {
 					return assessErr
 				}

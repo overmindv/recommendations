@@ -13,13 +13,32 @@ import (
 
 func id(n int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012x", n) }
 func task(n, topic int, level, kind string) Task {
-	return Task{ID: id(n), TaskVersionID: id(n + 10000), TopicID: id(topic), Title: "Задача", Difficulty: level, TaskType: kind}
+	return Task{
+		ID:            id(n),
+		TaskVersionID: id(n + 10000),
+		TopicID:       id(topic),
+		Title:         "Задача",
+		Difficulty:    level,
+		TaskType:      kind,
+	}
 }
 func evidence(t Task, verdict string) Evidence {
-	return Evidence{TaskID: t.ID, TaskVersionID: t.TaskVersionID, Verdict: verdict, OccurredAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)}
+	return Evidence{
+		TaskID:        t.ID,
+		TaskVersionID: t.TaskVersionID,
+		Verdict:       verdict,
+		OccurredAt:    time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
+	}
 }
 func base() Request {
-	return Request{TopicIDs: []string{id(1)}, Minutes: 60, Topics: []Topic{{ID: id(1)}}, Tasks: []Task{task(101, 1, "easy", "single_choice")}}
+	return Request{
+		TopicIDs: []string{id(1)},
+		Minutes:  60,
+		Topics: []Topic{{
+			ID: id(1),
+		}},
+		Tasks: []Task{task(101, 1, "easy", "single_choice")},
+	}
 }
 func build(t *testing.T, in Request) Plan {
 	t.Helper()
@@ -55,7 +74,10 @@ func TestPrerequisiteReadinessUsesDistinctCurrentAccepted(t *testing.T) {
 
 			in := base()
 			in.TopicIDs = []string{id(2)}
-			in.Topics = append(in.Topics, Topic{ID: id(2), PrerequisiteIDs: []string{id(1)}})
+			in.Topics = append(in.Topics, Topic{
+				ID:              id(2),
+				PrerequisiteIDs: []string{id(1)},
+			})
 			in.Tasks = []Task{task(101, 1, "easy", "single_choice"), task(102, 1, "easy", "single_choice"), task(103, 1, "easy", "single_choice"), task(104, 1, "easy", "single_choice"), task(201, 2, "easy", "single_choice")}
 			for i := 0; i < count; i++ {
 				for repeat := 0; repeat < 10; repeat++ {
@@ -89,7 +111,13 @@ func TestTransitivePrerequisitesAndPlanAreNotEvidence(t *testing.T) {
 
 	in := base()
 	in.TopicIDs = []string{id(3)}
-	in.Topics = append(in.Topics, Topic{ID: id(2), PrerequisiteIDs: []string{id(1)}}, Topic{ID: id(3), PrerequisiteIDs: []string{id(2)}})
+	in.Topics = append(in.Topics, Topic{
+		ID:              id(2),
+		PrerequisiteIDs: []string{id(1)},
+	}, Topic{
+		ID:              id(3),
+		PrerequisiteIDs: []string{id(2)},
+	})
 	in.Tasks = []Task{task(101, 1, "easy", "single_choice"), task(102, 1, "easy", "single_choice"), task(103, 1, "easy", "single_choice"), task(201, 2, "easy", "single_choice"), task(202, 2, "easy", "single_choice"), task(203, 2, "easy", "single_choice"), task(301, 3, "easy", "single_choice")}
 	for i := 3; i < 6; i++ {
 		in.Evidence = append(in.Evidence, evidence(in.Tasks[i], verdictAccepted))
@@ -221,7 +249,9 @@ func TestDiversityDeterminismAndDuplicateCap(t *testing.T) {
 
 	in := base()
 	in.TopicIDs = append(in.TopicIDs, id(2))
-	in.Topics = append(in.Topics, Topic{ID: id(2)})
+	in.Topics = append(in.Topics, Topic{
+		ID: id(2),
+	})
 	in.Minutes = 40
 	in.Tasks = append(in.Tasks, task(102, 1, "easy", "single_choice"), task(103, 1, "easy", "single_choice"), task(201, 2, "easy", "single_choice"), task(202, 2, "easy", "single_choice"), task(203, 2, "easy", "single_choice"))
 	in.Evidence = []Evidence{evidence(in.Tasks[2], "wrong_answer")}
@@ -286,11 +316,17 @@ func TestValidation(t *testing.T) {
 		"duplicate topics":     func(r *Request) { r.Topics = append(r.Topics, r.Topics[0]) },
 		"missing prerequisite": func(r *Request) { r.Topics[0].PrerequisiteIDs = []string{id(9)} },
 		"duplicate prerequisite": func(r *Request) {
-			r.Topics = append(r.Topics, Topic{ID: id(2), PrerequisiteIDs: []string{id(1), id(1)}})
+			r.Topics = append(r.Topics, Topic{
+				ID:              id(2),
+				PrerequisiteIDs: []string{id(1), id(1)},
+			})
 		},
 		"cycle": func(r *Request) {
 			r.Topics[0].PrerequisiteIDs = []string{id(2)}
-			r.Topics = append(r.Topics, Topic{ID: id(2), PrerequisiteIDs: []string{id(1)}})
+			r.Topics = append(r.Topics, Topic{
+				ID:              id(2),
+				PrerequisiteIDs: []string{id(1)},
+			})
 		},
 		"nil id":             func(r *Request) { r.Tasks[0].ID = id(0) },
 		"malformed id":       func(r *Request) { r.Tasks[0].ID = "not-id" },
@@ -339,7 +375,9 @@ func BenchmarkBuild(b *testing.B) {
 	in.Topics = nil
 	in.Tasks = nil
 	for i := 1; i <= MaxTopics; i++ {
-		in.Topics = append(in.Topics, Topic{ID: id(i)})
+		in.Topics = append(in.Topics, Topic{
+			ID: id(i),
+		})
 	}
 	in.TopicIDs = []string{id(1), id(2), id(3), id(4), id(5)}
 	for i := 0; i < MaxTasks; i++ {

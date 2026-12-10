@@ -59,7 +59,8 @@ func run() error {
 			return loadErr
 		}
 		err = store.Activate(ctx, id, replay.ActivationOptions{
-			Mastery: cfg.Mastery, CompletionChecks: cfg.StudyPlans != nil && cfg.StudyPlans.CompletionEvents,
+			Mastery:          cfg.Mastery,
+			CompletionChecks: cfg.StudyPlans != nil && cfg.StudyPlans.CompletionEvents,
 		})
 	case "cancel":
 		err = store.Cancel(ctx, id)

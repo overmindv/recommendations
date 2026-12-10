@@ -38,7 +38,10 @@ func TestPostgresGoalLifecycle(t *testing.T) {
 	})
 	_ = store.Delete(ctx, user)
 	_ = store.Delete(ctx, other)
-	input := Input{TopicIDs: []string{"00000000-0000-4000-8000-000000000073"}, Minutes: 60}
+	input := Input{
+		TopicIDs: []string{"00000000-0000-4000-8000-000000000073"},
+		Minutes:  60,
+	}
 	for wantRevision := int64(1); wantRevision <= 2; wantRevision++ {
 		if wantRevision == 2 {
 			input.SessionCount = 8

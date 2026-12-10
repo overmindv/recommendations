@@ -36,7 +36,11 @@ func (e *Eligibility) SelectRetentionTask(ctx context.Context, actor, topic stri
 	}
 	task := selection.Tasks[0]
 
-	return &mastery.ReviewTask{TaskID: task.TaskID, VersionID: task.VersionID, Minutes: task.Minutes}, nil
+	return &mastery.ReviewTask{
+		TaskID:    task.TaskID,
+		VersionID: task.VersionID,
+		Minutes:   task.Minutes,
+	}, nil
 }
 
 func (e *Eligibility) eligibleTaskCandidates(ctx context.Context, actor string, targets []string, budget, prerequisites, limit int) (diagnostic.Scope, []diagnostic.Candidate, error) {
@@ -86,7 +90,10 @@ func (e *Eligibility) eligibleTaskCandidates(ctx context.Context, actor string, 
 func (e *Eligibility) CheckDiagnostic(ctx context.Context, tasks []diagnostic.Candidate) error {
 	keys := make([]lookupKey, 0, len(tasks))
 	for _, row := range tasks {
-		keys = append(keys, lookupKey{VersionKey: VersionKey{row.TaskID, row.VersionID}, TopicID: row.TopicID})
+		keys = append(keys, lookupKey{
+			VersionKey: VersionKey{row.TaskID, row.VersionID},
+			TopicID:    row.TopicID,
+		})
 	}
 	available, err := e.verified(ctx, Tasks, keys, false)
 	if err != nil {
@@ -276,7 +283,12 @@ func (s *Store) diagnosticCandidates(ctx context.Context, targets []string, budg
 			seen[topic] = true
 		}
 		if id != nil && revision != nil && minutes != nil {
-			candidates = append(candidates, diagnostic.Candidate{TaskID: *id, VersionID: *revision, TopicID: topic, Minutes: *minutes})
+			candidates = append(candidates, diagnostic.Candidate{
+				TaskID:    *id,
+				VersionID: *revision,
+				TopicID:   topic,
+				Minutes:   *minutes,
+			})
 		}
 	}
 

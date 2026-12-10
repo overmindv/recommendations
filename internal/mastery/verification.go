@@ -15,7 +15,10 @@ type VerificationEvidence struct {
 func ReadVerificationEvidence(ctx context.Context, tx pgx.Tx, learner string, at time.Time) (VerificationEvidence, error) {
 	rows, truncated, err := loadEvidence(ctx, tx, learner, at)
 
-	return VerificationEvidence{rows: rows, truncated: truncated}, err
+	return VerificationEvidence{
+		rows:      rows,
+		truncated: truncated,
+	}, err
 }
 
 func (e VerificationEvidence) Scores(policy Policy, topics []string) []Topic {

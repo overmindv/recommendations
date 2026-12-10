@@ -38,7 +38,11 @@ func TestPostgresRetentionAPI(t *testing.T) {
 		VALUES (1,$1,1,false,'{"status":"active"}'),(1,$2,1,false,'{"status":"active"}')`, topic, unknown)
 	batch.Queue(`INSERT INTO catalog_projected_prerequisites (generation,topic_id,prerequisite_id,revision,tombstone)
 		VALUES (1,$1,$2,1,false)`, topic, unknown)
-	for _, key := range []struct{ task, version, topic string }{
+	for _, key := range []struct {
+		task    string
+		version string
+		topic   string
+	}{
 		{seen, id(9), topic}, {candidate, revision, topic}, {id(10), id(11), unknown},
 	} {
 		batch.Queue(`INSERT INTO resource_projection_items (origin,generation,resource_id,version,revision_id,metadata)
@@ -60,7 +64,13 @@ func TestPostgresRetentionAPI(t *testing.T) {
 		}
 	}
 	grade(1, actor, seen, id(9), "accepted", "independent", prior, []string{topic}, nil)
-	policy := mastery.Policy{Revision: "test-retention", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 3000, DemonstratedBPS: 8000, MinWeightedTasks: 1}
+	policy := mastery.Policy{
+		Revision:         "test-retention",
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        3000,
+		DemonstratedBPS:  8000,
+		MinWeightedTasks: 1,
+	}
 	baseline, err := mastery.NewPostgres(ctx, pool, policy)
 	if err != nil {
 		t.Fatal(err)

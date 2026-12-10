@@ -57,7 +57,11 @@ type Service struct {
 }
 
 func NewService(goals GoalReader, store *Postgres, catalog Catalog) *Service {
-	return &Service{goals: goals, store: store, catalog: catalog}
+	return &Service{
+		goals:   goals,
+		store:   store,
+		catalog: catalog,
+	}
 }
 
 func (s *Service) Get(ctx context.Context, actor, goalID string) (Session, error) {
@@ -114,7 +118,13 @@ func (s *Service) Skip(ctx context.Context, actor, goalID string, version int64)
 	if err != nil {
 		return Session{}, err
 	}
-	selection := Selection{Tasks: []Candidate{}, StopRule: StopRule{PolicyVersion: PolicyVersion, MaxTasks: MaxTasks}}
+	selection := Selection{
+		Tasks: []Candidate{},
+		StopRule: StopRule{
+			PolicyVersion: PolicyVersion,
+			MaxTasks:      MaxTasks,
+		},
+	}
 	session, err := s.store.save(ctx, goal, selection, true)
 	if err != nil {
 		return Session{}, err

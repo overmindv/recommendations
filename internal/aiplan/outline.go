@@ -47,7 +47,11 @@ var library = []Material{
 
 // Outline выбирает учебные темы и материалы, сохраняя общие квоты с практикой.
 func (e *Engine) Outline(ctx context.Context, in OutlineRequest, actor string) (Outline, error) {
-	out := Outline{AIStatus: aiStatusUnavailable, TopicIDs: []string{}, Materials: []Material{}}
+	out := Outline{
+		AIStatus:  aiStatusUnavailable,
+		TopicIDs:  []string{},
+		Materials: []Material{},
+	}
 	in.Goal = strings.TrimSpace(in.Goal)
 	if in.Goal == "" || !utf8.ValidString(in.Goal) || utf8.RuneCountInString(in.Goal) > 1000 || len(in.Topics) > 200 {
 		return out, planner.ErrInvalidInput

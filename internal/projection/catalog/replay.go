@@ -20,18 +20,27 @@ func (s *Store) ApplyChanges(ctx context.Context, expected State, page ChangePag
 			return false, ErrConcurrent
 		}
 		if page.Watermark == nil || page.Through == nil || page.Changes == nil || len(page.Changes) > PageLimit {
-			return false, &rejected{revision: st.Through, reason: "invalid_replay_page"}
+			return false, &rejected{
+				revision: st.Through,
+				reason:   "invalid_replay_page",
+			}
 		}
 		w, through := *page.Watermark, *page.Through
 		if through < st.Through || through > w ||
 			(st.ReplayWatermark != nil && w != *st.ReplayWatermark) ||
 			(page.More && (through == st.Through || through >= w)) || (!page.More && through != w) {
-			return false, &rejected{revision: st.Through, reason: "invalid_replay_checkpoint"}
+			return false, &rejected{
+				revision: st.Through,
+				reason:   "invalid_replay_checkpoint",
+			}
 		}
 		events := slices.Clone(page.Changes)
 		sort.SliceStable(events, func(i, j int) bool { return events[i].Revision < events[j].Revision })
 		if page.More && (len(events) == 0 || events[len(events)-1].Revision != through) {
-			return false, &rejected{revision: st.Through, reason: "incomplete_replay_page"}
+			return false, &rejected{
+				revision: st.Through,
+				reason:   "incomplete_replay_page",
+			}
 		}
 		if err := applyEvents(ctx, tx, *st, through, events); err != nil {
 			return false, err
@@ -76,13 +85,19 @@ func applyEvents(ctx context.Context, tx pgx.Tx, st State, through int64, events
 	queued := make([]Event, 0, len(events))
 	for _, event := range events {
 		if event.Revision < 1 || event.Revision > through {
-			return &rejected{revision: st.Through, reason: "invalid_event_revision"}
+			return &rejected{
+				revision: st.Through,
+				reason:   "invalid_event_revision",
+			}
 		}
 		if event.Revision <= st.Through {
 			continue
 		}
 		if !planner.ValidID(event.ID) || event.AggregateVersion < 1 {
-			return &rejected{revision: event.Revision, reason: "invalid_event_identity"}
+			return &rejected{
+				revision: event.Revision,
+				reason:   "invalid_event_identity",
+			}
 		}
 		if err := event.Record.validate(); err != nil {
 			return markRejected(err, event.Revision, event.ID)

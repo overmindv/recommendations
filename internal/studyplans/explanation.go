@@ -68,8 +68,12 @@ func readExplanations(ctx context.Context, tx pgx.Tx, view View) (Explanation, e
 			items = append(items, &week.Items[i])
 		}
 	}
-	result := Explanation{PlanVersion: view.Version, Stale: view.Stale, Steps: make([]StepExplanation, len(items)),
-		Limits: explanation.Limits(view.UnmetOutcomes)}
+	result := Explanation{
+		PlanVersion: view.Version,
+		Stale:       view.Stale,
+		Steps:       make([]StepExplanation, len(items)),
+		Limits:      explanation.Limits(view.UnmetOutcomes),
+	}
 	if len(items) == 0 {
 		return result, nil
 	}
@@ -130,8 +134,11 @@ func saveExplanations(ctx context.Context, tx pgx.Tx, goal string, version int64
 		topic := &draft.EvidenceTopics[i]
 		topics[topic.ID] = topic
 	}
-	ref := &explanation.EvidenceRef{Watermark: hex.EncodeToString(draft.EvidenceWatermark[:]),
-		PolicyRevision: draft.EvidencePolicy.Revision, CapturedAt: draft.EvidenceCaptured.UTC()}
+	ref := &explanation.EvidenceRef{
+		Watermark:      hex.EncodeToString(draft.EvidenceWatermark[:]),
+		PolicyRevision: draft.EvidencePolicy.Revision,
+		CapturedAt:     draft.EvidenceCaptured.UTC(),
+	}
 	var rows [][]any
 	var ordinal int
 	for _, week := range draft.Plan.Weeks {

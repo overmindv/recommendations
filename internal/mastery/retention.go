@@ -75,7 +75,12 @@ type Retention struct {
 }
 
 func NewRetention(baseline *Postgres, catalog ReviewCatalog, interval time.Duration) *Retention {
-	return &Retention{baseline: baseline, catalog: catalog, interval: interval, now: time.Now}
+	return &Retention{
+		baseline: baseline,
+		catalog:  catalog,
+		interval: interval,
+		now:      time.Now,
+	}
 }
 
 func (r *Retention) Get(ctx context.Context, actor, goal string) (ReviewPlan, error) {
@@ -123,8 +128,10 @@ func (r *Retention) Assign(ctx context.Context, actor, goal, topic string, versi
 			return assignErr
 		}
 		check := ReviewCheck{
-			ReviewTask: *task, DueAt: *review.DueAt,
-			AssignedAt: locked.now, ExpiresAt: locked.now.Add(reviewLifetime),
+			ReviewTask: *task,
+			DueAt:      *review.DueAt,
+			AssignedAt: locked.now,
+			ExpiresAt:  locked.now.Add(reviewLifetime),
 		}
 		if saveErr := saveReviewCheck(ctx, tx, goal, topic, version, check); saveErr != nil {
 			return saveErr

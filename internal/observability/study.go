@@ -57,28 +57,36 @@ type Study struct {
 }
 
 func NewStudy(log *slog.Logger, policyVersion, slot string, adaptive bool) *Study {
-	m := &Study{registry: prometheus.NewRegistry(), log: log}
+	m := &Study{
+		registry: prometheus.NewRegistry(),
+		log:      log,
+	}
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "recommendations_study_plan_duration_seconds",
 		Help:    "Study plan generation or rebuild duration.",
 		Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 4, 8, 12},
 	}, []string{operationLabel, "result"})
 	candidates := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "recommendations_study_candidate_checks_total", Help: "Successful resource lookups by pool availability.",
+		Name: "recommendations_study_candidate_checks_total",
+		Help: "Successful resource lookups by pool availability.",
 	}, []string{operationLabel, "pool"})
 	m.catalog = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "recommendations_study_catalog_state", Help: "Catalog state: 0 unavailable, 1 stale, 2 fresh.",
+		Name: "recommendations_study_catalog_state",
+		Help: "Catalog state: 0 unavailable, 1 stale, 2 fresh.",
 	})
 	checkpoints := prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "recommendations_study_catalog_synced_timestamp_seconds", Help: "Last confirmed catalog synchronization, or 0 if unknown.",
+		Name: "recommendations_study_catalog_synced_timestamp_seconds",
+		Help: "Last confirmed catalog synchronization, or 0 if unknown.",
 	}, []string{sourceLabel})
 	policy := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "recommendations_study_ranking_policy_info", Help: "Ranking policy selected for new study plans.",
+		Name:        "recommendations_study_ranking_policy_info",
+		Help:        "Ranking policy selected for new study plans.",
 		ConstLabels: prometheus.Labels{"version": policyVersion, "slot": slot},
 	})
 	policy.Set(1)
 	adaptation := prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "recommendations_study_auto_adaptation_enabled", Help: "Whether automatic replanning from evidence is enabled.",
+		Name: "recommendations_study_auto_adaptation_enabled",
+		Help: "Whether automatic replanning from evidence is enabled.",
 	})
 	if adaptive {
 		adaptation.Set(1)

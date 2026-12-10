@@ -61,7 +61,12 @@ func NewEligibility(store *Store, tasks *TaskClient, content *ContentClient) *El
 }
 
 func newEligibility(store resourceReader, tasks, content availabilitySource) *Eligibility {
-	return &Eligibility{store: store, tasks: tasks, content: content, slots: semaphore.NewWeighted(8)}
+	return &Eligibility{
+		store:   store,
+		tasks:   tasks,
+		content: content,
+		slots:   semaphore.NewWeighted(8),
+	}
 }
 
 func (e *Eligibility) PracticeTasks(ctx context.Context, tasks []planner.Task) ([]planner.Task, error) {
@@ -70,7 +75,10 @@ func (e *Eligibility) PracticeTasks(ctx context.Context, tasks []planner.Task) (
 	}
 	keys := make([]lookupKey, 0, len(tasks))
 	for _, task := range tasks {
-		keys = append(keys, lookupKey{VersionKey: VersionKey{task.ID, task.TaskVersionID}, TopicID: task.TopicID})
+		keys = append(keys, lookupKey{
+			VersionKey: VersionKey{task.ID, task.TaskVersionID},
+			TopicID:    task.TopicID,
+		})
 	}
 	available, err := e.verified(ctx, Tasks, keys, true)
 	if err != nil {
@@ -83,8 +91,13 @@ func (e *Eligibility) PracticeTasks(ctx context.Context, tasks []planner.Task) (
 			continue
 		}
 		result = append(result, planner.Task{
-			ID: key.ID, TaskVersionID: key.RevisionID, TopicID: tasks[i].TopicID,
-			Title: candidate.Title, TaskType: candidate.Type, Difficulty: candidate.Difficulty, CatalogMinutes: *candidate.EstimatedMinutes,
+			ID:             key.ID,
+			TaskVersionID:  key.RevisionID,
+			TopicID:        tasks[i].TopicID,
+			Title:          candidate.Title,
+			TaskType:       candidate.Type,
+			Difficulty:     candidate.Difficulty,
+			CatalogMinutes: *candidate.EstimatedMinutes,
 		})
 	}
 
@@ -94,7 +107,9 @@ func (e *Eligibility) PracticeTasks(ctx context.Context, tasks []planner.Task) (
 func (e *Eligibility) VerifyVersions(ctx context.Context, origin Origin, keys []VersionKey) (map[VersionKey]Candidate, error) {
 	lookups := make([]lookupKey, 0, len(keys))
 	for _, key := range keys {
-		lookups = append(lookups, lookupKey{VersionKey: key})
+		lookups = append(lookups, lookupKey{
+			VersionKey: key,
+		})
 	}
 
 	return e.verified(ctx, origin, lookups, false)

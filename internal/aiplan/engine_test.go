@@ -18,9 +18,25 @@ type rankFunc func(context.Context, []byte) ([]int, error)
 func (f rankFunc) Rank(c context.Context, b []byte) ([]int, error) { return f(c, b) }
 func testID(n int) string                                          { return fmt.Sprintf("00000000-0000-0000-0000-%012d", n) }
 func input() planner.Request {
-	r := planner.Request{Goal: "Подготовка к ML", TopicIDs: []string{testID(1)}, Minutes: 10, SessionCount: 2, Topics: []planner.Topic{{ID: testID(1), Title: "Регрессия"}}}
+	r := planner.Request{
+		Goal:         "Подготовка к ML",
+		TopicIDs:     []string{testID(1)},
+		Minutes:      10,
+		SessionCount: 2,
+		Topics: []planner.Topic{{
+			ID:    testID(1),
+			Title: "Регрессия",
+		}},
+	}
 	for i := 2; i < 6; i++ {
-		r.Tasks = append(r.Tasks, planner.Task{ID: testID(i), TaskVersionID: testID(i + 100), TopicID: testID(1), Title: fmt.Sprintf("Задача %d", i), Difficulty: "easy", TaskType: "single_choice"})
+		r.Tasks = append(r.Tasks, planner.Task{
+			ID:            testID(i),
+			TaskVersionID: testID(i + 100),
+			TopicID:       testID(1),
+			Title:         fmt.Sprintf("Задача %d", i),
+			Difficulty:    "easy",
+			TaskType:      "single_choice",
+		})
 	}
 
 	return r
@@ -63,7 +79,12 @@ func TestFallbackCacheIsolationAndEvidenceInvalidation(t *testing.T) {
 	if calls != 2 {
 		t.Fatal("shared actor cache")
 	}
-	r.Evidence = []planner.Evidence{{TaskID: testID(5), TaskVersionID: testID(105), Verdict: "accepted", OccurredAt: time.Now()}}
+	r.Evidence = []planner.Evidence{{
+		TaskID:        testID(5),
+		TaskVersionID: testID(105),
+		Verdict:       "accepted",
+		OccurredAt:    time.Now(),
+	}}
 	updated, _ := e.Build(context.Background(), r, "actor1")
 	if calls != 3 || updated.Items[0].TaskID == testID(5) {
 		t.Fatal("stale evidence cache")
@@ -130,9 +151,24 @@ func TestBudgetPrerequisiteAndNeutralErrors(t *testing.T) {
 
 	r := input()
 	r.TopicIDs = []string{testID(50)}
-	r.Topics = append(r.Topics, planner.Topic{ID: testID(50), PrerequisiteIDs: []string{testID(1)}})
-	r.Tasks = append(r.Tasks, planner.Task{ID: testID(60), TaskVersionID: testID(160), TopicID: testID(50), Title: "Blocked", Difficulty: "easy", TaskType: "single_choice"})
-	r.Evidence = []planner.Evidence{{TaskID: testID(2), TaskVersionID: testID(102), Verdict: "infrastructure_error", OccurredAt: time.Now()}}
+	r.Topics = append(r.Topics, planner.Topic{
+		ID:              testID(50),
+		PrerequisiteIDs: []string{testID(1)},
+	})
+	r.Tasks = append(r.Tasks, planner.Task{
+		ID:            testID(60),
+		TaskVersionID: testID(160),
+		TopicID:       testID(50),
+		Title:         "Blocked",
+		Difficulty:    "easy",
+		TaskType:      "single_choice",
+	})
+	r.Evidence = []planner.Evidence{{
+		TaskID:        testID(2),
+		TaskVersionID: testID(102),
+		Verdict:       "infrastructure_error",
+		OccurredAt:    time.Now(),
+	}}
 	e := New(rankFunc(func(_ context.Context, b []byte) ([]int, error) {
 		if strings.Contains(string(b), "Blocked") {
 			t.Error("blocked task sent")
@@ -202,9 +238,21 @@ func TestCandidatePoolRespectsActualBudgetAndKeepsTail(t *testing.T) {
 		if i >= 140 {
 			difficulty = "easy"
 		}
-		r.Tasks = append(r.Tasks, planner.Task{ID: testID(i), TaskVersionID: testID(i + 1000), TopicID: testID(1), Title: "Task", Difficulty: difficulty, TaskType: "single_choice"})
+		r.Tasks = append(r.Tasks, planner.Task{
+			ID:            testID(i),
+			TaskVersionID: testID(i + 1000),
+			TopicID:       testID(1),
+			Title:         "Task",
+			Difficulty:    difficulty,
+			TaskType:      "single_choice",
+		})
 		if i < 13 {
-			r.Evidence = append(r.Evidence, planner.Evidence{TaskID: testID(i), TaskVersionID: testID(i + 1000), Verdict: "accepted", OccurredAt: time.Now()})
+			r.Evidence = append(r.Evidence, planner.Evidence{
+				TaskID:        testID(i),
+				TaskVersionID: testID(i + 1000),
+				Verdict:       "accepted",
+				OccurredAt:    time.Now(),
+			})
 		}
 	}
 	provider := rankFunc(func(_ context.Context, data []byte) ([]int, error) {

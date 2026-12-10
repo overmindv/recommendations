@@ -41,7 +41,11 @@ func buildReport(targets []string, tasks []Candidate, outcomes []AssessedTask) R
 		}
 		i := len(report.Topics)
 		positions[id] = i
-		report.Topics = append(report.Topics, TopicCoverage{TopicID: id, Observation: "unknown", Uncertainty: "no_evidence"})
+		report.Topics = append(report.Topics, TopicCoverage{
+			TopicID:     id,
+			Observation: "unknown",
+			Uncertainty: "no_evidence",
+		})
 
 		return i
 	}

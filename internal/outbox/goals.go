@@ -35,7 +35,11 @@ type GoalPublisher struct {
 }
 
 func NewGoalPublisher(pool *pgxpool.Pool, producer *kgo.Client, log *slog.Logger) *GoalPublisher {
-	return &GoalPublisher{pool: pool, producer: producer, log: log}
+	return &GoalPublisher{
+		pool:     pool,
+		producer: producer,
+		log:      log,
+	}
 }
 
 func (p *GoalPublisher) Run(ctx context.Context) error {
@@ -125,7 +129,11 @@ func (p *GoalPublisher) Step(ctx context.Context) (bool, error) {
 	messages := make([]*kgo.Record, 0, len(work))
 	byMessage := make(map[*kgo.Record]goalRecord, len(work))
 	for _, event := range work {
-		msg := &kgo.Record{Topic: goalcompletion.Topic, Key: []byte(event.goal), Value: event.payload}
+		msg := &kgo.Record{
+			Topic: goalcompletion.Topic,
+			Key:   []byte(event.goal),
+			Value: event.payload,
+		}
 		messages = append(messages, msg)
 		byMessage[msg] = event
 	}

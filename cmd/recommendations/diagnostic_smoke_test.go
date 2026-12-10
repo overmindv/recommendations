@@ -43,7 +43,12 @@ func TestDiagnosticRuntimeFinalization(t *testing.T) {
 		actorID   = "11111111-1111-4111-8111-111111111112"
 		goalID    = "88888888-8888-4888-8888-888888888889"
 	)
-	tasks, err := json.Marshal([]diagnostic.Candidate{{TaskID: smokeTask, VersionID: smokeRevision, TopicID: smokeTopic, Minutes: 4}})
+	tasks, err := json.Marshal([]diagnostic.Candidate{{
+		TaskID:    smokeTask,
+		VersionID: smokeRevision,
+		TopicID:   smokeTopic,
+		Minutes:   4,
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +86,9 @@ func TestDiagnosticRuntimeFinalization(t *testing.T) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+	}
 	path := "http://" + address + "/v1/learner/goals/" + goalID + "/diagnostic"
 	call := func(method, endpoint string) (diagnostic.Session, error) {
 		var status diagnostic.Session
@@ -133,7 +140,11 @@ func TestDiagnosticRuntimeFinalization(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if publishErr := producer.ProduceSync(ctx, &kgo.Record{Topic: consumer.TasksTopic, Key: []byte(smokePlan), Value: value}).FirstErr(); publishErr != nil {
+		if publishErr := producer.ProduceSync(ctx, &kgo.Record{
+			Topic: consumer.TasksTopic,
+			Key:   []byte(smokePlan),
+			Value: value,
+		}).FirstErr(); publishErr != nil {
 			t.Fatal(publishErr)
 		}
 	}

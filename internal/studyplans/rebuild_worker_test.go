@@ -120,9 +120,15 @@ func TestPrerequisiteRepairDoesNotSkipToUnrelatedTopics(t *testing.T) {
 	t.Parallel()
 
 	step := func(ordinal int, topic string, guards ...string) *Item {
-		return &Item{Ordinal: ordinal, StudyItem: planner.StudyItem{
-			Ranked: ranking.Ranked{TopicID: topic}, RequiresCheck: guards,
-		}}
+		return &Item{
+			Ordinal: ordinal,
+			StudyItem: planner.StudyItem{
+				Ranked: ranking.Ranked{
+					TopicID: topic,
+				},
+				RequiresCheck: guards,
+			},
+		}
 	}
 	pending := []*Item{
 		step(1, "sorting", "arrays"), step(2, "trees"), step(3, "arrays", "loops"), step(4, "loops"),

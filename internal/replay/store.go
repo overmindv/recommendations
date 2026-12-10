@@ -22,7 +22,12 @@ type Store struct {
 
 const stateBuilding = "building"
 
-func NewStore(pool *pgxpool.Pool, source Source) *Store { return &Store{pool: pool, source: source} }
+func NewStore(pool *pgxpool.Pool, source Source) *Store {
+	return &Store{
+		pool:   pool,
+		source: source,
+	}
+}
 
 type Status struct {
 	ID       string    `json:"id"`
@@ -32,7 +37,9 @@ type Status struct {
 }
 
 func (s *Store) Status(ctx context.Context, id string) (Status, error) {
-	result := Status{ID: id}
+	result := Status{
+		ID: id,
+	}
 	var raw []byte
 	evidenceReplayVersions := table.EvidenceReplayVersions.FromSchema("")
 	stmt := pg.SELECT(evidenceReplayVersions.State, evidenceReplayVersions.Through, evidenceReplayVersions.Manifest).

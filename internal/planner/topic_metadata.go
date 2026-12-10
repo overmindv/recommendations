@@ -36,7 +36,9 @@ func copyTopicLearningMetadata(metadata *TopicLearningMetadata) *TopicLearningMe
 	if metadata == nil {
 		return nil
 	}
-	result := &TopicLearningMetadata{Outcomes: append([]string{}, metadata.Outcomes...)}
+	result := &TopicLearningMetadata{
+		Outcomes: append([]string{}, metadata.Outcomes...),
+	}
 	if metadata.EstimatedMinutes != nil {
 		minutes := *metadata.EstimatedMinutes
 		result.EstimatedMinutes = &minutes

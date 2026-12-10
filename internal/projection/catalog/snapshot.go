@@ -26,11 +26,17 @@ func (s *Store) ApplySnapshot(ctx context.Context, expected State, page Snapshot
 		if w != st.PendingWatermark || page.Records == nil || len(page.Records) > PageLimit ||
 			len(page.NextCursor) > 128 ||
 			(page.NextCursor != "" && (page.NextCursor == st.PendingCursor || len(page.Records) == 0)) {
-			return false, &rejected{revision: st.PendingWatermark, reason: "invalid_snapshot_page"}
+			return false, &rejected{
+				revision: st.PendingWatermark,
+				reason:   "invalid_snapshot_page",
+			}
 		}
 		st.PendingRows += int64(len(page.Records))
 		if st.PendingRows > maxSnapshotRows {
-			return false, &rejected{revision: w, reason: "too_many_snapshot_rows"}
+			return false, &rejected{
+				revision: w,
+				reason:   "too_many_snapshot_rows",
+			}
 		}
 		err := insertSnapshotPage(ctx, tx, st.PendingGeneration, w, page.Records)
 		if err != nil {
@@ -89,7 +95,11 @@ func insertSnapshotPage(ctx context.Context, tx pgx.Tx, generation, watermark in
 func markRejected(err error, revision int64, eventID string) error {
 	var problem *rejected
 	if errors.As(err, &problem) {
-		return &rejected{revision: revision, eventID: eventID, reason: problem.reason}
+		return &rejected{
+			revision: revision,
+			eventID:  eventID,
+			reason:   problem.reason,
+		}
 	}
 
 	return err

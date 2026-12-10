@@ -8,7 +8,15 @@ import (
 )
 
 func TestRetentionConfig(t *testing.T) {
-	c := Config{Mastery: &mastery.Policy{}, Resources: Resources{Enabled: true}, Evidence: Evidence{Enabled: true}}
+	c := Config{
+		Mastery: &mastery.Policy{},
+		Resources: Resources{
+			Enabled: true,
+		},
+		Evidence: Evidence{
+			Enabled: true,
+		},
+	}
 	t.Setenv("RECOMMENDATIONS_RETENTION_INTERVAL", "")
 	if got, err := loadRetention(c); got != 0 || err != nil {
 		t.Fatal("retention must be off without an interval:", got, err)
@@ -24,9 +32,18 @@ func TestRetentionConfig(t *testing.T) {
 		t.Fatal("explicit interval rejected:", got, err)
 	}
 	for _, missing := range []Config{
-		{Resources: c.Resources, Evidence: c.Evidence},
-		{Mastery: c.Mastery, Evidence: c.Evidence},
-		{Mastery: c.Mastery, Resources: c.Resources},
+		{
+			Resources: c.Resources,
+			Evidence:  c.Evidence,
+		},
+		{
+			Mastery:  c.Mastery,
+			Evidence: c.Evidence,
+		},
+		{
+			Mastery:   c.Mastery,
+			Resources: c.Resources,
+		},
 	} {
 		if _, err := loadRetention(missing); err == nil {
 			t.Fatal("retention enabled with a missing dependency")

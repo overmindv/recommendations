@@ -50,10 +50,16 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{
+		pool: pool,
+	}
+}
 
 func scanCheckpoint(row pgx.Row, origin Origin) (checkpoint, error) {
-	out := checkpoint{Origin: origin}
+	out := checkpoint{
+		Origin: origin,
+	}
 	var raw []byte
 	if err := row.Scan(&out.Revision, &out.Active, &raw); err != nil {
 		return checkpoint{}, fmt.Errorf("read resource checkpoint: %w", err)
@@ -126,7 +132,11 @@ func (s *Store) beginSnapshot(ctx context.Context, expected checkpoint, position
 		if err := retireGeneration(ctx, tx, current.Origin, current.Pending); err != nil {
 			return err
 		}
-		current.checkpointProgress = checkpointProgress{Pending: current.Revision + 1, Kafka: position, Lagging: true}
+		current.checkpointProgress = checkpointProgress{
+			Pending: current.Revision + 1,
+			Kafka:   position,
+			Lagging: true,
+		}
 
 		return nil
 	})

@@ -33,9 +33,18 @@ func BenchmarkDiagnosticAssessments(b *testing.B) {
 		b.Fatal(err)
 	}
 	actor := ids[0]
-	session := Session{Selection: Selection{Tasks: make([]Candidate, 4)}}
+	session := Session{
+		Selection: Selection{
+			Tasks: make([]Candidate, 4),
+		},
+	}
 	for i := range session.Tasks {
-		session.Tasks[i] = Candidate{TaskID: ids[1+i], VersionID: ids[5+i], TopicID: ids[9+i], Minutes: 4}
+		session.Tasks[i] = Candidate{
+			TaskID:    ids[1+i],
+			VersionID: ids[5+i],
+			TopicID:   ids[9+i],
+			Minutes:   4,
+		}
 	}
 	if err := pool.QueryRow(ctx, "SELECT now()-interval '5 minute', now()+interval '15 minute'").
 		Scan(&session.StartedAt, &session.ExpiresAt); err != nil {

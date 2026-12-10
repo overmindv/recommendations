@@ -14,9 +14,15 @@ import (
 	"github.com/overmindv/recommendations/internal/learnergoals"
 )
 
-type Postgres struct{ pool *pgxpool.Pool }
+type Postgres struct {
+	pool *pgxpool.Pool
+}
 
-func NewPostgres(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
+func NewPostgres(pool *pgxpool.Pool) *Postgres {
+	return &Postgres{
+		pool: pool,
+	}
+}
 
 func readSession(row pgx.Row) (Session, error) {
 	var s Session

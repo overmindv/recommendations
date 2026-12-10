@@ -35,7 +35,9 @@ func studyResources(request LearningRequest, location *time.Location) (map[strin
 			return nil, ErrInvalidInput
 		}
 		group := book[row.TopicID]
-		option := studyOption{input: i}
+		option := studyOption{
+			input: i,
+		}
 		if row.DueReview {
 			// Назначение должно действовать до конца недели.
 			option.reviewUntil = row.ReviewExpiresAt.In(location).AddDate(0, 0, -1).Format(time.DateOnly)
@@ -73,14 +75,27 @@ type studyAllocator struct {
 func allocateStudy(ctx context.Context, request LearningRequest, graph studyGraph, book map[string]studyChoices,
 	calendar StudyCalendar, previous *LearningContinuation) (LearningPlan, []string, error) {
 	plan := LearningPlan{
-		Version: LearningPlanVersion, RankingAlgorithm: ranking.AlgorithmVersion, RankingPolicy: request.Ranking,
-		Timezone: calendar.Timezone, WeeklyMinutes: calendar.WeeklyMinutes, HorizonLimited: calendar.HorizonLimited,
-		Weeks: make([]LearningWeek, len(calendar.Weeks)), UnmetOutcomes: []UnmetOutcome{}, Suggestions: []ScopeSuggestion{},
+		Version:          LearningPlanVersion,
+		RankingAlgorithm: ranking.AlgorithmVersion,
+		RankingPolicy:    request.Ranking,
+		Timezone:         calendar.Timezone,
+		WeeklyMinutes:    calendar.WeeklyMinutes,
+		HorizonLimited:   calendar.HorizonLimited,
+		Weeks:            make([]LearningWeek, len(calendar.Weeks)),
+		UnmetOutcomes:    []UnmetOutcome{},
+		Suggestions:      []ScopeSuggestion{},
 	}
 	for i, week := range calendar.Weeks {
-		plan.Weeks[i] = LearningWeek{StudyWeek: week, Items: []StudyItem{}}
+		plan.Weeks[i] = LearningWeek{
+			StudyWeek: week,
+			Items:     []StudyItem{},
+		}
 	}
-	allocator := studyAllocator{request: request, weeks: plan.Weeks, used: make(map[studyResourceID]bool)}
+	allocator := studyAllocator{
+		request: request,
+		weeks:   plan.Weeks,
+		used:    make(map[studyResourceID]bool),
+	}
 	if previous != nil {
 		if err := allocator.preserve(calendar, previous.Weeks, previous.Rebudget); err != nil {
 			return LearningPlan{}, nil, err
@@ -96,7 +111,11 @@ func allocateStudy(ctx context.Context, request LearningRequest, graph studyGrap
 		topic := request.Topics[id]
 		state, blocked := readiness(topic, progress)
 		if len(blocked) != 0 {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, UnmetOutcome{TopicID: id, Reason: "prerequisite", BlockedBy: blocked})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, UnmetOutcome{
+				TopicID:   id,
+				Reason:    "prerequisite",
+				BlockedBy: blocked,
+			})
 			unmet[id] = true
 
 			continue
@@ -116,7 +135,11 @@ func allocateStudy(ctx context.Context, request LearningRequest, graph studyGrap
 			return LearningPlan{}, nil, err
 		}
 		if reason != "" {
-			plan.UnmetOutcomes = append(plan.UnmetOutcomes, UnmetOutcome{TopicID: id, Stage: stage, Reason: reason})
+			plan.UnmetOutcomes = append(plan.UnmetOutcomes, UnmetOutcome{
+				TopicID: id,
+				Stage:   stage,
+				Reason:  reason,
+			})
 			unmet[id] = true
 		} else if !state.usable {
 			state.usable = true
@@ -259,9 +282,12 @@ func (a *studyAllocator) pick(ctx context.Context, id string, knowledge *ranking
 		limit = min(len(usable), ranking.MaxResult)
 	}
 	request := ranking.Request{
-		Topics:           map[string]ranking.Topic{id: {Knowledge: knowledge}},
-		AllowedLanguages: a.request.AllowedLanguages, Limit: limit,
-		Candidates: make([]ranking.Candidate, 0, len(usable)),
+		Topics: map[string]ranking.Topic{id: {
+			Knowledge: knowledge,
+		}},
+		AllowedLanguages: a.request.AllowedLanguages,
+		Limit:            limit,
+		Candidates:       make([]ranking.Candidate, 0, len(usable)),
 	}
 	if stage == StudyPractice {
 		request.DifficultyShift = a.request.DifficultyHints[id]
@@ -295,7 +321,11 @@ func (a *studyAllocator) pick(ctx context.Context, id string, knowledge *ranking
 			return 0, StudyItem{}, "", err
 		}
 		if len(result.Items) != 0 {
-			item := StudyItem{Ranked: result.Items[0], Stage: stage, Decision: &StudyDecision{}}
+			item := StudyItem{
+				Ranked:   result.Items[0],
+				Stage:    stage,
+				Decision: &StudyDecision{},
+			}
 			if stage == StudyCheck {
 				item.Decision.ReviewDue = slices.ContainsFunc(usable, func(option studyOption) bool {
 					row := a.request.Resources[option.input]
@@ -347,7 +377,10 @@ func (a *studyAllocator) selectAlternatives() {
 			budget := week.CapacityMinutes - week.PlannedMinutes + item.Minutes
 			for _, candidate := range item.Decision.alternatives {
 				if candidate.Minutes <= budget && !a.used[studyResourceID{candidate.Kind, candidate.ID}] {
-					item.Decision.Alternative = &StudyAlternative{ResourceKey: candidate.ResourceKey, Minutes: candidate.Minutes}
+					item.Decision.Alternative = &StudyAlternative{
+						ResourceKey: candidate.ResourceKey,
+						Minutes:     candidate.Minutes,
+					}
 
 					break
 				}

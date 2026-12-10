@@ -89,7 +89,9 @@ func StudyWeeks(now time.Time, budget StudyBudget) (StudyCalendar, error) {
 			minutes += min(dailyShare(result.WeeklyMinutes, weekday), max(0, free))
 		}
 		result.Weeks = append(result.Weeks, StudyWeek{
-			From: from.Format(time.DateOnly), Through: through.Format(time.DateOnly), CapacityMinutes: minutes,
+			From:            from.Format(time.DateOnly),
+			Through:         through.Format(time.DateOnly),
+			CapacityMinutes: minutes,
 		})
 	}
 

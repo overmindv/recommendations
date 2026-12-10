@@ -16,7 +16,9 @@ func TestRoadmapBudgetsUniqueTasksAndLegacyFirstSession(t *testing.T) {
 	in.SessionCount, in.Minutes = 3, 20
 	in.Tasks = nil
 	in.TopicIDs = append(in.TopicIDs, id(2))
-	in.Topics = append(in.Topics, Topic{ID: id(2)})
+	in.Topics = append(in.Topics, Topic{
+		ID: id(2),
+	})
 	for n := 101; n <= 110; n++ {
 		in.Tasks = append(in.Tasks, task(n, 1+n%2, "easy", "single_choice"))
 	}
@@ -61,7 +63,13 @@ func TestRoadmapNeverUnlocksFromPlannedPractice(t *testing.T) {
 	in := base()
 	in.TopicIDs = []string{id(3)}
 	in.SessionCount, in.Minutes = 8, 10
-	in.Topics = append(in.Topics, Topic{ID: id(2), PrerequisiteIDs: []string{id(1)}}, Topic{ID: id(3), PrerequisiteIDs: []string{id(2), id(1)}})
+	in.Topics = append(in.Topics, Topic{
+		ID:              id(2),
+		PrerequisiteIDs: []string{id(1)},
+	}, Topic{
+		ID:              id(3),
+		PrerequisiteIDs: []string{id(2), id(1)},
+	})
 	in.Tasks = []Task{task(101, 1, "easy", "single_choice"), task(102, 1, "easy", "single_choice"), task(103, 1, "easy", "single_choice"), task(201, 2, "easy", "single_choice"), task(301, 3, "easy", "single_choice")}
 	got := build(t, in)
 	if len(got.Sessions) != 3 || !slices.Contains(got.Warnings, "SHORT_HORIZON") {
@@ -81,10 +89,11 @@ func TestRoadmapActionableCatalogAndBudgetDiagnostics(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name, action string
-		tasks        []Task
-		solved       bool
-		minimum      int
+		name    string
+		action  string
+		tasks   []Task
+		solved  bool
+		minimum int
 	}{
 		{"no content", "ADD_CONTENT", nil, false, 0},
 		{"all accepted", "NO_NEW_TASKS", []Task{task(101, 1, "easy", "single_choice")}, true, 0},
@@ -115,7 +124,9 @@ func TestRoadmapCoverageAcrossShortSessionsAndRecoveryPriority(t *testing.T) {
 	in.Minutes = 10
 	in.SessionCount = 2
 	in.TopicIDs = append(in.TopicIDs, id(2))
-	in.Topics = append(in.Topics, Topic{ID: id(2)})
+	in.Topics = append(in.Topics, Topic{
+		ID: id(2),
+	})
 	in.Tasks = append(in.Tasks, task(201, 2, "easy", "single_choice"), task(202, 2, "easy", "single_choice"))
 	in.Evidence = []Evidence{evidence(in.Tasks[2], "wrong_answer")}
 	got := build(t, in)

@@ -135,7 +135,9 @@ func run() int {
 				return err
 			}
 			store = goals.NewPostgres(pool)
-			plans = &savedplans.Postgres{Pool: pool}
+			plans = &savedplans.Postgres{
+				Pool: pool,
+			}
 			learnerStore := learnergoals.NewValidatedPostgres(pool, func(ctx context.Context, input learnergoals.Input) error {
 				if templateErr := learnergoals.ValidateTemplate(input.TemplateVersion); templateErr != nil {
 					return templateErr
