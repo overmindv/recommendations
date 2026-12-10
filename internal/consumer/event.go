@@ -29,6 +29,7 @@ type taskResult struct {
 	TaskID       string    `json:"task_id"`
 	VersionID    string    `json:"task_version_id"`
 	Topics       []string  `json:"topic_ids"`
+	Difficulty   string    `json:"difficulty,omitempty"`
 	Verdict      string    `json:"verdict"`
 	GradedAt     time.Time `json:"graded_at"`
 	Independent  *bool     `json:"first_independent_attempt"`
@@ -104,6 +105,11 @@ func (e taskEnvelope) valid(key string) bool {
 		e.Version != p.Correction || e.Version < 1 || (e.CorrelationID != nil && !planner.ValidID(*e.CorrelationID)) ||
 		e.OccurredAt.IsZero() || p.GradedAt.IsZero() || p.GradedAt.After(e.OccurredAt) || p.Independent == nil ||
 		p.Topics == nil || len(p.Topics) > 8 || !validVerdict(p.Verdict) {
+		return false
+	}
+	switch p.Difficulty {
+	case "", "easy", "medium", "hard":
+	default:
 		return false
 	}
 	for _, id := range []string{e.ID, p.SubmissionID, p.LearnerID, p.TaskID, p.VersionID} {
