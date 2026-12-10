@@ -62,16 +62,16 @@ func NewStudy(log *slog.Logger, policyVersion, slot string, adaptive bool) *Stud
 		Name:    "recommendations_study_plan_duration_seconds",
 		Help:    "Study plan generation or rebuild duration.",
 		Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2, 4, 8, 12},
-	}, []string{"operation", "result"})
+	}, []string{operationLabel, "result"})
 	candidates := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "recommendations_study_candidate_checks_total", Help: "Successful resource lookups by pool availability.",
-	}, []string{"operation", "pool"})
+	}, []string{operationLabel, "pool"})
 	m.catalog = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "recommendations_study_catalog_state", Help: "Catalog state: 0 unavailable, 1 stale, 2 fresh.",
 	})
 	checkpoints := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "recommendations_study_catalog_synced_timestamp_seconds", Help: "Last confirmed catalog synchronization, or 0 if unknown.",
-	}, []string{"source"})
+	}, []string{sourceLabel})
 	policy := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "recommendations_study_ranking_policy_info", Help: "Ranking policy selected for new study plans.",
 		ConstLabels: prometheus.Labels{"version": policyVersion, "slot": slot},
@@ -90,7 +90,7 @@ func NewStudy(log *slog.Logger, policyVersion, slot string, adaptive bool) *Stud
 		}
 		m.candidates[op] = [2]prometheus.Counter{candidates.WithLabelValues(name, "empty"), candidates.WithLabelValues(name, "available")}
 	}
-	for i, name := range [...]string{"entities", "tasks", "content"} {
+	for i, name := range [...]string{"entities", tasksSubsystem, contentSubsystem} {
 		m.checkpoints[i] = checkpoints.WithLabelValues(name)
 	}
 	m.registerEvidence()
@@ -102,7 +102,7 @@ func (m *Study) Plan(ctx context.Context, op PlanOperation, result PlanResult, e
 	m.plan[op][result].Observe(elapsed.Seconds())
 	if m.log != nil && (result == FallbackStale || result == FallbackUnavailable || result == FallbackBusy ||
 		result == Unavailable || result == Failed) {
-		m.log.DebugContext(ctx, "study plan decision", "operation", operationNames[op], "reason", resultNames[result],
+		m.log.DebugContext(ctx, "study plan decision", operationLabel, operationNames[op], "reason", resultNames[result],
 			"trace_id", parker.TraceIDFrom(ctx))
 	}
 }
