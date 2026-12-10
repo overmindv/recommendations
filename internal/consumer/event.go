@@ -24,15 +24,16 @@ const (
 )
 
 type taskResult struct {
-	SubmissionID string    `json:"submission_id"`
-	LearnerID    string    `json:"learner_id"`
-	TaskID       string    `json:"task_id"`
-	VersionID    string    `json:"task_version_id"`
-	Topics       []string  `json:"topic_ids"`
-	Verdict      string    `json:"verdict"`
-	GradedAt     time.Time `json:"graded_at"`
-	Independent  *bool     `json:"first_independent_attempt"`
-	Correction   int64     `json:"correction_version"`
+	SubmissionID string          `json:"submission_id"`
+	LearnerID    string          `json:"learner_id"`
+	TaskID       string          `json:"task_id"`
+	VersionID    string          `json:"task_version_id"`
+	Topics       []string        `json:"topic_ids"`
+	Difficulty   json.RawMessage `json:"difficulty,omitempty"`
+	Verdict      string          `json:"verdict"`
+	GradedAt     time.Time       `json:"graded_at"`
+	Independent  *bool           `json:"first_independent_attempt"`
+	Correction   int64           `json:"correction_version"`
 }
 
 type taskEnvelope struct {
@@ -105,6 +106,13 @@ func (e taskEnvelope) valid(key string) bool {
 		e.OccurredAt.IsZero() || p.GradedAt.IsZero() || p.GradedAt.After(e.OccurredAt) || p.Independent == nil ||
 		p.Topics == nil || len(p.Topics) > 8 || !validVerdict(p.Verdict) {
 		return false
+	}
+	if len(p.Difficulty) > 0 {
+		var difficulty string
+		if err := json.Unmarshal(p.Difficulty, &difficulty); err != nil ||
+			(difficulty != "easy" && difficulty != "medium" && difficulty != "hard") {
+			return false
+		}
 	}
 	for _, id := range []string{e.ID, p.SubmissionID, p.LearnerID, p.TaskID, p.VersionID} {
 		if !planner.ValidID(id) {
