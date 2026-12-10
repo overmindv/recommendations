@@ -30,7 +30,13 @@ func enqueueFixture(t *testing.T, pool *pgxpool.Pool, goal string) {
 func readyFixturePlan(t *testing.T, pool *pgxpool.Pool, store *Postgres) (func(int) string, Draft) {
 	t.Helper()
 	id := studySeed(t, pool)
-	gen := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(90)}
+	gen := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(90),
+	}
 	source, _, err := store.Prepare(t.Context(), id(1), id(3), gen)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +75,12 @@ func TestPostgresManualQueueLeavesAutomaticWorkPending(t *testing.T) {
 		t.Fatal("disabled adaptation claimed an automatic job:", found, err)
 	}
 	if _, err := manual.SubmitFeedback(ctx, b(1), b(3),
-		Feedback{RequestID: b(92), PlanVersion: 1, Action: FeedbackSkip, Ordinal: new(1)}); err != nil {
+		Feedback{
+			RequestID:   b(92),
+			PlanVersion: 1,
+			Action:      FeedbackSkip,
+			Ordinal:     new(1),
+		}); err != nil {
 		t.Fatal(err)
 	}
 	job, base := takeFixtureRebuild(t, manual)

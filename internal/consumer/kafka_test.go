@@ -62,12 +62,26 @@ func TestBatchRetriesBeforeCommitting(t *testing.T) {
 	t.Parallel()
 
 	store := &scriptedStore{}
-	client := &scriptedKafka{t: t, store: store}
+	client := &scriptedKafka{
+		t:     t,
+		store: store,
+	}
 	metrics := observability.NewStudy(nil, "test", "current", false)
-	worker := Worker{store: store, log: quietLog(), contentTopic: activity.DefaultLearningTopic, metrics: metrics}
+	worker := Worker{
+		store:        store,
+		log:          quietLog(),
+		contentTopic: activity.DefaultLearningTopic,
+		metrics:      metrics,
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	rows := []*kgo.Record{{Topic: TasksTopic, Offset: 12}, {Topic: TasksTopic, Offset: 13}}
+	rows := []*kgo.Record{{
+		Topic:  TasksTopic,
+		Offset: 12,
+	}, {
+		Topic:  TasksTopic,
+		Offset: 13,
+	}}
 	if err := worker.processBatch(ctx, client, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +124,11 @@ func (benchmarkKafka) AllowRebalance()                                     {}
 func BenchmarkEvidenceBatchMetrics(b *testing.B) {
 	for _, mode := range []string{"off", "on"} {
 		b.Run(mode, func(b *testing.B) {
-			worker := Worker{store: benchmarkBatchStore{}, log: quietLog(), contentTopic: activity.DefaultLearningTopic}
+			worker := Worker{
+				store:        benchmarkBatchStore{},
+				log:          quietLog(),
+				contentTopic: activity.DefaultLearningTopic,
+			}
 			if mode == "on" {
 				worker.metrics = observability.NewStudy(nil, "benchmark", "current", false)
 			}
@@ -133,9 +151,21 @@ func BenchmarkEvidenceBatchMetrics(b *testing.B) {
 func TestWorkerDoesNotResetLostOffsets(t *testing.T) {
 	t.Parallel()
 
-	client := &scriptedKafka{fetches: kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: TasksTopic,
-		Partitions: []kgo.FetchPartition{{Partition: 1, Err: kerr.OffsetOutOfRange}}}}}}}
-	worker := Worker{log: quietLog(), contentTopic: activity.DefaultLearningTopic}
+	client := &scriptedKafka{
+		fetches: kgo.Fetches{{
+			Topics: []kgo.FetchTopic{{
+				Topic: TasksTopic,
+				Partitions: []kgo.FetchPartition{{
+					Partition: 1,
+					Err:       kerr.OffsetOutOfRange,
+				}},
+			}},
+		}},
+	}
+	worker := Worker{
+		log:          quietLog(),
+		contentTopic: activity.DefaultLearningTopic,
+	}
 	if err := worker.consume(t.Context(), client, time.Second); !errors.Is(err, errOffsetLost) ||
 		client.commits != 0 || client.rebalances != 1 {
 		t.Fatal("offset loss did not stop the reader:", err, client.commits)

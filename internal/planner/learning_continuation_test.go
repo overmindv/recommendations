@@ -22,12 +22,16 @@ func BenchmarkContinueLearningPlan(b *testing.B) {
 			request.Resources = append(request.Resources, studyTriplet(topic, topic*100+i*3, 20)...)
 		}
 	}
-	request.Topics[studyID(1)] = ranking.Topic{Prerequisites: prerequisites}
+	request.Topics[studyID(1)] = ranking.Topic{
+		Prerequisites: prerequisites,
+	}
 	base, err := BuildLearningPlan(b.Context(), now, request)
 	if err != nil || len(base.Weeks) == 0 || len(base.Weeks[0].Items) == 0 {
 		b.Fatal("benchmark needs a preserved item:", err)
 	}
-	kept := LearningContinuation{Weeks: make([]LearningWeek, len(base.Weeks))}
+	kept := LearningContinuation{
+		Weeks: make([]LearningWeek, len(base.Weeks)),
+	}
 	for i, week := range base.Weeks {
 		kept.Weeks[i].StudyWeek = week.StudyWeek
 	}

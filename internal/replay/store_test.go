@@ -24,7 +24,12 @@ func (f *fixtureSource) Manifest(context.Context, int64, int64) (Manifest, error
 	return f.manifest, nil
 }
 func (f *fixtureSource) Page(_ context.Context, m Manifest, after int64) (Page, error) {
-	p := Page{Watermark: m.Watermark, PrivacyEpoch: m.PrivacyEpoch, Through: m.Watermark, Events: []Entry{}}
+	p := Page{
+		Watermark:    m.Watermark,
+		PrivacyEpoch: m.PrivacyEpoch,
+		Through:      m.Watermark,
+		Events:       []Entry{},
+	}
 	for _, e := range f.events {
 		if e.Position > after {
 			p.Events = append(p.Events, e)
@@ -39,7 +44,14 @@ func (f *fixtureSource) Page(_ context.Context, m Manifest, after int64) (Page, 
 }
 func sourceFor(t *testing.T, raw ...[]byte) *fixtureSource {
 	t.Helper()
-	f := &fixtureSource{manifest: Manifest{Watermark: int64(len(raw)), PrivacyEpoch: 1, Count: int64(len(raw)), CompleteSince: time.Now().UTC()}}
+	f := &fixtureSource{
+		manifest: Manifest{
+			Watermark:     int64(len(raw)),
+			PrivacyEpoch:  1,
+			Count:         int64(len(raw)),
+			CompleteSince: time.Now().UTC(),
+		},
+	}
 	hash := sha256.New()
 	for i, event := range raw {
 		sum, err := Digest(event)
@@ -47,7 +59,11 @@ func sourceFor(t *testing.T, raw ...[]byte) *fixtureSource {
 			t.Fatal(err)
 		}
 		_, _ = hash.Write(sum)
-		f.events = append(f.events, Entry{Position: int64(i + 1), SHA256: hex.EncodeToString(sum), Event: event})
+		f.events = append(f.events, Entry{
+			Position: int64(i + 1),
+			SHA256:   hex.EncodeToString(sum),
+			Event:    event,
+		})
 	}
 	f.manifest.SHA256 = hex.EncodeToString(hash.Sum(nil))
 
@@ -130,7 +146,13 @@ func TestReplayInterruptedAndShuffledParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		score, err := mastery.ReadPlanningEvidence(ctx, tx, actor, []string{topic}, mastery.Policy{Revision: "replay-test", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 3000, DemonstratedBPS: 8000, MinWeightedTasks: 1}, time.Now().UTC())
+		score, err := mastery.ReadPlanningEvidence(ctx, tx, actor, []string{topic}, mastery.Policy{
+			Revision:         "replay-test",
+			Algorithm:        mastery.AlgorithmVersion,
+			GapMaxBPS:        3000,
+			DemonstratedBPS:  8000,
+			MinWeightedTasks: 1,
+		}, time.Now().UTC())
 		_ = tx.Rollback(ctx)
 		if err != nil || len(score.Topics) != 1 || score.Topics[0].SampleCount != 2 || score.Topics[0].ScoreBPS == nil || *score.Topics[0].ScoreBPS != 5000 {
 			t.Fatal("correction counted as attempt", score, err)

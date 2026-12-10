@@ -15,7 +15,9 @@ func graphID(id uint64) [16]byte {
 func BenchmarkVerifyGraph100k(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		g := graph{nodes: make(map[[16]byte]int)}
+		g := graph{
+			nodes: make(map[[16]byte]int),
+		}
 		for i := range uint64(100000) {
 			g.add(graphID(i), graphID(i+1))
 		}

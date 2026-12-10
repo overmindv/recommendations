@@ -11,14 +11,19 @@ import (
 
 const activityPath = "/v1/learner/study-activity"
 
-type activityFake struct{ err error }
+type activityFake struct {
+	err error
+}
 
 func (f activityFake) Capture(_ context.Context, id string, in studyactivity.Input) (studyactivity.Receipt, error) {
 	if id != actor {
 		return studyactivity.Receipt{}, errors.New("wrong actor")
 	}
 
-	return studyactivity.Receipt{ClientEventID: in.ClientEventID, Trust: studyactivity.Trust}, f.err
+	return studyactivity.Receipt{
+		ClientEventID: in.ClientEventID,
+		Trust:         studyactivity.Trust,
+	}, f.err
 }
 
 func TestStudyActivityHTTP(t *testing.T) {
@@ -31,7 +36,9 @@ func TestStudyActivityHTTP(t *testing.T) {
 		{studyactivity.ErrRate, 429}, {studyactivity.ErrResource, 422}, {errors.New("private database detail"), 503},
 	} {
 		mux := http.NewServeMux()
-		RegisterStudyActivity(mux, token, activityFake{err: tc.err})
+		RegisterStudyActivity(mux, token, activityFake{
+			err: tc.err,
+		})
 		r := onboardingRequest(http.MethodPost, activityPath, actor, `{}`, 0, "")
 		performOnboarding(t, mux, r, tc.status, "")
 	}

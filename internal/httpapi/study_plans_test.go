@@ -20,25 +20,32 @@ const (
 )
 
 type studyRouteStub struct {
-	actor, goal string
-	generation  studyplans.Generation
-	feedback    studyplans.Feedback
-	version     int64
-	last        string
-	step        int
-	err         error
+	actor      string
+	goal       string
+	generation studyplans.Generation
+	feedback   studyplans.Feedback
+	version    int64
+	last       string
+	step       int
+	err        error
 }
 
 func (s *studyRouteStub) Current(_ context.Context, actor, goal string) (studyplans.View, error) {
 	s.actor, s.goal, s.last = actor, goal, "current"
 
-	return studyplans.View{GoalID: goal, Version: 1, NextStep: new(2)}, s.err
+	return studyplans.View{
+		GoalID:   goal,
+		Version:  1,
+		NextStep: new(2),
+	}, s.err
 }
 
 func (s *studyRouteStub) Explain(_ context.Context, actor, goal string, version int64) (studyplans.Explanation, error) {
 	s.actor, s.goal, s.last, s.version = actor, goal, studyCallExplain, version
 
-	return studyplans.Explanation{PlanVersion: version}, s.err
+	return studyplans.Explanation{
+		PlanVersion: version,
+	}, s.err
 }
 
 func (s *studyRouteStub) SubmitFeedback(_ context.Context, actor, goal string, input studyplans.Feedback) (studyplans.FeedbackReceipt, error) {
@@ -47,31 +54,47 @@ func (s *studyRouteStub) SubmitFeedback(_ context.Context, actor, goal string, i
 		return studyplans.FeedbackReceipt{}, err
 	}
 
-	return studyplans.FeedbackReceipt{RequestID: input.RequestID, PlanVersion: input.PlanVersion, Action: input.Action}, s.err
+	return studyplans.FeedbackReceipt{
+		RequestID:   input.RequestID,
+		PlanVersion: input.PlanVersion,
+		Action:      input.Action,
+	}, s.err
 }
 
 func (s *studyRouteStub) Generate(_ context.Context, actor, goal string, generation studyplans.Generation) (studyplans.View, error) {
 	s.actor, s.goal, s.last, s.generation = actor, goal, studyCallGenerate, generation
 
-	return studyplans.View{GoalID: goal, Version: 1}, s.err
+	return studyplans.View{
+		GoalID:  goal,
+		Version: 1,
+	}, s.err
 }
 
 func (s *studyRouteStub) CompleteActivity(_ context.Context, actor, goal string, version int64, step int) (studyplans.View, error) {
 	s.actor, s.goal, s.last, s.version, s.step = actor, goal, studyCallActivity, version, step
 
-	return studyplans.View{GoalID: goal, Version: version}, s.err
+	return studyplans.View{
+		GoalID:  goal,
+		Version: version,
+	}, s.err
 }
 
 func (s *studyRouteStub) StartActivity(_ context.Context, actor, goal string, version int64, step int) (studyplans.View, error) {
 	s.actor, s.goal, s.last, s.version, s.step = actor, goal, studyCallStart, version, step
 
-	return studyplans.View{GoalID: goal, Version: version}, s.err
+	return studyplans.View{
+		GoalID:  goal,
+		Version: version,
+	}, s.err
 }
 
 func (s *studyRouteStub) Assess(_ context.Context, actor, goal string, version int64, step int) (studyplans.View, error) {
 	s.actor, s.goal, s.last, s.version, s.step = actor, goal, studyCallAssessment, version, step
 
-	return studyplans.View{GoalID: goal, Version: version}, s.err
+	return studyplans.View{
+		GoalID:  goal,
+		Version: version,
+	}, s.err
 }
 
 func TestStudyPlanRoutesAcceptOnlyVersionAndTrustedActor(t *testing.T) {
@@ -127,7 +150,11 @@ func TestStudyPlanRoutesAcceptOnlyVersionAndTrustedActor(t *testing.T) {
 	}
 	if res := send("PUT", "", token, body, key); res.Code != http.StatusOK || service.actor != actor ||
 		service.goal != goal || service.last != studyCallGenerate || service.generation.RequestID != key ||
-		service.generation.Expected != (studyplans.Expected{GoalVersion: 1, AvailabilityVersion: 2, PlanVersion: 0}) {
+		service.generation.Expected != (studyplans.Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 2,
+			PlanVersion:         0,
+		}) {
 		t.Fatal("valid generation was routed incorrectly:", res.Code, service)
 	}
 	if res := send("GET", "", token, ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"next_step":2`) {

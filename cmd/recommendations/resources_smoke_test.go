@@ -47,11 +47,23 @@ type smokeContent struct {
 }
 
 func (m *smokeContent) SnapshotMaterials(context.Context, *contentpb.SnapshotMaterialsRequest) (*contentpb.SnapshotMaterialsResponse, error) {
-	return &contentpb.SnapshotMaterialsResponse{Watermark: 1, Entries: []*contentpb.MaterialSnapshotEntry{
-		{MaterialId: smokeMaterial, RevisionId: smokeRevision, Version: 1, Metadata: &contentpb.MaterialSnapshotMetadata{
-			Title: "Published fixture", Type: "note", Format: "markdown", TopicIds: []string{smokeTopic}, EstimatedMinutes: 15,
-		}},
-	}}, nil
+	return &contentpb.SnapshotMaterialsResponse{
+		Watermark: 1,
+		Entries: []*contentpb.MaterialSnapshotEntry{
+			{
+				MaterialId: smokeMaterial,
+				RevisionId: smokeRevision,
+				Version:    1,
+				Metadata: &contentpb.MaterialSnapshotMetadata{
+					Title:            "Published fixture",
+					Type:             "note",
+					Format:           "markdown",
+					TopicIds:         []string{smokeTopic},
+					EstimatedMinutes: 15,
+				},
+			},
+		},
+	}, nil
 }
 
 func (m *smokeContent) CheckMaterialAvailability(_ context.Context, req *contentpb.CheckMaterialAvailabilityRequest) (*contentpb.CheckMaterialAvailabilityResponse, error) {
@@ -88,7 +100,11 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 	defer broker.Close()
 	kafkaTopic := "resource.runtime.test." + strconv.FormatInt(time.Now().UnixNano(), 10)
 	create := kmsg.NewPtrCreateTopicsRequest()
-	create.Topics = []kmsg.CreateTopicsRequestTopic{{Topic: kafkaTopic, NumPartitions: 1, ReplicationFactor: 1}}
+	create.Topics = []kmsg.CreateTopicsRequestTopic{{
+		Topic:             kafkaTopic,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	}}
 	created, createErr := create.RequestWith(ctx, broker)
 	if createErr != nil || len(created.Topics) != 1 || created.Topics[0].ErrorCode != 0 {
 		t.Fatal("could not create smoke topic:", createErr)
@@ -137,7 +153,9 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 			}
 		}
 	}()
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+	}
 	call := func(method, path string, input any) (int, []byte, error) {
 		var body []byte
 		if input != nil {
@@ -170,8 +188,21 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 
 		return code == http.StatusOK
 	})
-	practice := planner.Request{TopicIDs: []string{smokeTopic}, Minutes: 60, Topics: []planner.Topic{{ID: smokeTopic}},
-		Tasks: []planner.Task{{ID: smokeTask, TaskVersionID: smokeRevision, TopicID: smokeTopic, Title: "Gateway title", TaskType: "single_choice", Difficulty: "easy"}}}
+	practice := planner.Request{
+		TopicIDs: []string{smokeTopic},
+		Minutes:  60,
+		Topics: []planner.Topic{{
+			ID: smokeTopic,
+		}},
+		Tasks: []planner.Task{{
+			ID:            smokeTask,
+			TaskVersionID: smokeRevision,
+			TopicID:       smokeTopic,
+			Title:         "Gateway title",
+			TaskType:      "single_choice",
+			Difficulty:    "easy",
+		}},
+	}
 	checkPractice := func(want int) {
 		t.Helper()
 		code, body, err := call(http.MethodPost, "/v1/practice-plan", practice)
@@ -200,11 +231,27 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 		session.StopRule.BudgetMinutes != 20 || session.EstimatedMinutes != 17 {
 		t.Fatal("runtime diagnostic selection:", diagnosticStatus, string(rawDiagnostic), diagnosticErr)
 	}
-	input := savedplans.Input{ID: smokePlan, Document: savedplans.Document{
-		Goal: "Fixture", Minutes: 60, SessionCount: 1, TopicIDs: []string{smokeTopic},
-		Tasks:     []savedplans.Task{{ID: smokeTask, VersionID: smokeRevision, Title: "Input title", Minutes: 17}},
-		Materials: []savedplans.Material{{ID: materialref.Encode(smokeMaterial, smokeRevision), URL: materialref.Path(smokeMaterial), Minutes: 15, Status: "TODO"}},
-	}}
+	input := savedplans.Input{
+		ID: smokePlan,
+		Document: savedplans.Document{
+			Goal:         "Fixture",
+			Minutes:      60,
+			SessionCount: 1,
+			TopicIDs:     []string{smokeTopic},
+			Tasks: []savedplans.Task{{
+				ID:        smokeTask,
+				VersionID: smokeRevision,
+				Title:     "Input title",
+				Minutes:   17,
+			}},
+			Materials: []savedplans.Material{{
+				ID:      materialref.Encode(smokeMaterial, smokeRevision),
+				URL:     materialref.Path(smokeMaterial),
+				Minutes: 15,
+				Status:  "TODO",
+			}},
+		},
+	}
 	if code, body, err := call(http.MethodPost, "/v1/learning-plans", input); code != http.StatusOK || err != nil || !bytes.Contains(body, []byte("Published fixture")) {
 		t.Fatal("initial published plan not served:", code, string(body), err)
 	}
@@ -226,13 +273,25 @@ func TestResourceRuntimeSmoke(t *testing.T) {
 		t.Fatal("stale saved resources escaped the live check:", code, string(body), err)
 	}
 	raw, err := json.Marshal(activity.Event[activity.MaterialState]{
-		EventID: smokeEvent, EventType: activity.MaterialArchived, SchemaVersion: 1, OccurredAt: time.Now(),
-		AggregateID: smokeMaterial, AggregateVersion: 2, RevisionID: smokeRevision, Payload: activity.MaterialState{Tombstone: true},
+		EventID:          smokeEvent,
+		EventType:        activity.MaterialArchived,
+		SchemaVersion:    1,
+		OccurredAt:       time.Now(),
+		AggregateID:      smokeMaterial,
+		AggregateVersion: 2,
+		RevisionID:       smokeRevision,
+		Payload: activity.MaterialState{
+			Tombstone: true,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := broker.ProduceSync(ctx, &kgo.Record{Topic: kafkaTopic, Key: []byte(smokeMaterial), Value: raw}).FirstErr(); err != nil {
+	if err := broker.ProduceSync(ctx, &kgo.Record{
+		Topic: kafkaTopic,
+		Key:   []byte(smokeMaterial),
+		Value: raw,
+	}).FirstErr(); err != nil {
 		t.Fatal(err)
 	}
 	smokeWait(t, ctx, func() bool {

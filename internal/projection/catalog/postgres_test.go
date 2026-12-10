@@ -69,10 +69,15 @@ func projectionPool(t testing.TB) *pgxpool.Pool {
 func fixtureID(n int64) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
 
 func topicRow(id, revision int64, title string) Row {
-	return Row{Revision: revision, Record: Record{
-		Kind: kindTopic, TopicID: fixtureID(id), Tombstone: title == "",
-		Topic: liveTopic(title),
-	}}
+	return Row{
+		Revision: revision,
+		Record: Record{
+			Kind:      kindTopic,
+			TopicID:   fixtureID(id),
+			Tombstone: title == "",
+			Topic:     liveTopic(title),
+		},
+	}
 }
 
 func liveTopic(title string) *Topic {
@@ -80,25 +85,47 @@ func liveTopic(title string) *Topic {
 		return nil
 	}
 
-	return &Topic{Title: title, Difficulty: "basic", Status: "active"}
+	return &Topic{
+		Title:      title,
+		Difficulty: "basic",
+		Status:     "active",
+	}
 }
 
 func edgeRow(from, to, revision int64) Row {
-	return Row{Revision: revision, Record: Record{
-		Kind: kindPrerequisite, TopicID: fixtureID(from), PrerequisiteID: fixtureID(to),
-	}}
+	return Row{
+		Revision: revision,
+		Record: Record{
+			Kind:           kindPrerequisite,
+			TopicID:        fixtureID(from),
+			PrerequisiteID: fixtureID(to),
+		},
+	}
 }
 
 func eventRow(row Row) Event {
-	return Event{ID: fixtureID(100 + row.Revision), AggregateVersion: 1, Row: row}
+	return Event{
+		ID:               fixtureID(100 + row.Revision),
+		AggregateVersion: 1,
+		Row:              row,
+	}
 }
 
 func snapshotPage(w int64, cursor string, rows ...Row) SnapshotPage {
-	return SnapshotPage{Watermark: &w, NextCursor: cursor, Records: rows}
+	return SnapshotPage{
+		Watermark:  &w,
+		NextCursor: cursor,
+		Records:    rows,
+	}
 }
 
 func replayPage(w, through int64, more bool, events ...Event) ChangePage {
-	return ChangePage{Watermark: &w, Through: &through, More: more, Changes: events}
+	return ChangePage{
+		Watermark: &w,
+		Through:   &through,
+		More:      more,
+		Changes:   events,
+	}
 }
 
 func TestPostgresCurriculumProjection(t *testing.T) {
@@ -111,7 +138,10 @@ func TestPostgresCurriculumProjection(t *testing.T) {
 	edge := edgeRow(1, 2, 4)
 	updatedC := topicRow(3, 5, "C updated")
 	minutes := 90
-	updatedC.Record.Topic.LearningMetadata = &LearningMetadata{EstimatedMinutes: &minutes, Outcomes: []string{"Compare algorithms"}}
+	updatedC.Record.Topic.LearningMetadata = &LearningMetadata{
+		EstimatedMinutes: &minutes,
+		Outcomes:         []string{"Compare algorithms"},
+	}
 	dropB := topicRow(2, 7, "")
 	newEdge := edgeRow(1, 3, 8)
 	d := topicRow(4, 10, "D")
@@ -124,15 +154,42 @@ func TestPostgresCurriculumProjection(t *testing.T) {
 	bad := snapshotPage(11, "", a, dropB, updatedC, d, newEdge, cycle)
 	ready := snapshotPage(12, "", a, dropB, updatedC, d, newEdge)
 	fixture := []response{
-		{url: "/v1/internal/catalog/snapshot?limit=200", data: snapshotPage(4, "second", a, b)},
-		{url: "/v1/internal/catalog/snapshot?cursor=second&limit=200&watermark=4", data: snapshotPage(4, "", c, edge)},
-		{url: "/v1/internal/catalog/changes?after=4&limit=200", data: replayPage(9, 7, true, eventRow(dropB), eventRow(updatedC), eventRow(updatedC))},
-		{url: "/v1/internal/catalog/changes?after=7&limit=200&watermark=9", data: replayPage(9, 9, false, eventRow(newEdge), eventRow(updatedC))},
-		{url: "/v1/internal/catalog/changes?after=9&limit=200", data: replayPage(11, 11, false, eventRow(d), eventRow(cycle))},
-		{url: "/v1/internal/catalog/snapshot?limit=200", data: bad},
-		{url: "/v1/internal/catalog/snapshot?limit=200", data: bad},
-		{url: "/v1/internal/catalog/snapshot?limit=200", data: ready},
-		{url: "/v1/internal/catalog/changes?after=12&limit=200", data: replayPage(13, 13, false, eventRow(hole))},
+		{
+			url:  "/v1/internal/catalog/snapshot?limit=200",
+			data: snapshotPage(4, "second", a, b),
+		},
+		{
+			url:  "/v1/internal/catalog/snapshot?cursor=second&limit=200&watermark=4",
+			data: snapshotPage(4, "", c, edge),
+		},
+		{
+			url:  "/v1/internal/catalog/changes?after=4&limit=200",
+			data: replayPage(9, 7, true, eventRow(dropB), eventRow(updatedC), eventRow(updatedC)),
+		},
+		{
+			url:  "/v1/internal/catalog/changes?after=7&limit=200&watermark=9",
+			data: replayPage(9, 9, false, eventRow(newEdge), eventRow(updatedC)),
+		},
+		{
+			url:  "/v1/internal/catalog/changes?after=9&limit=200",
+			data: replayPage(11, 11, false, eventRow(d), eventRow(cycle)),
+		},
+		{
+			url:  "/v1/internal/catalog/snapshot?limit=200",
+			data: bad,
+		},
+		{
+			url:  "/v1/internal/catalog/snapshot?limit=200",
+			data: bad,
+		},
+		{
+			url:  "/v1/internal/catalog/snapshot?limit=200",
+			data: ready,
+		},
+		{
+			url:  "/v1/internal/catalog/changes?after=12&limit=200",
+			data: replayPage(13, 13, false, eventRow(hole)),
+		},
 	}
 	var requests atomic.Int32
 	token := strings.Repeat("k", 32)

@@ -67,7 +67,9 @@ func goalRequest(method, body, userID string) *http.Request {
 func TestGoalLifecycleAndActorIsolation(t *testing.T) {
 	t.Parallel()
 
-	store := &memoryGoals{items: map[string]goals.Goal{}}
+	store := &memoryGoals{
+		items: map[string]goals.Goal{},
+	}
 	h := NewGoalHandler(token, store)
 	other := otherActorID
 	request := func(method, body, userID string) *httptest.ResponseRecorder {
@@ -107,7 +109,9 @@ func TestGoalLifecycleAndActorIsolation(t *testing.T) {
 func TestGoalInputAndAuthentication(t *testing.T) {
 	t.Parallel()
 
-	h := NewGoalHandler(token, &memoryGoals{items: map[string]goals.Goal{}})
+	h := NewGoalHandler(token, &memoryGoals{
+		items: map[string]goals.Goal{},
+	})
 	for name, body := range map[string]string{
 		"null":            "null",
 		"unknown field":   `{"topic_ids":["00000000-0000-0000-0000-000000000003"],"minutes":60,"user_id":"secret"}`,
@@ -143,7 +147,9 @@ func TestGoalInputAndAuthentication(t *testing.T) {
 	}
 }
 
-type failingGoals struct{ memoryGoals }
+type failingGoals struct {
+	memoryGoals
+}
 
 func (f *failingGoals) Get(context.Context, string) (goals.Goal, error) {
 	return goals.Goal{}, errors.New("private database secret")

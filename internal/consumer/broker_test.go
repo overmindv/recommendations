@@ -37,7 +37,11 @@ func TestKafkaEvidenceCommit(t *testing.T) {
 		evidenceRecord(t, TasksTopic, task.AggregateID, 0, task),
 		evidenceRecord(t, TasksTopic, task.AggregateID, 0, task),
 		evidenceRecord(t, activity.DefaultLearningTopic, read.AggregateID, 0, read),
-		{Topic: TasksTopic, Key: []byte(task.AggregateID), Value: []byte(`{"run_mode":"samples"}`)},
+		{
+			Topic: TasksTopic,
+			Key:   []byte(task.AggregateID),
+			Value: []byte(`{"run_mode":"samples"}`),
+		},
 	}
 	if produceErr := producer.ProduceSync(ctx, records...).FirstErr(); produceErr != nil {
 		t.Fatal(produceErr)

@@ -32,7 +32,12 @@ func TestPostgresFeedbackSkipKeepsHistoryWithoutGrantingMastery(t *testing.T) {
 	if startErr != nil {
 		t.Fatal(startErr)
 	}
-	skip := Feedback{RequestID: id(66), PlanVersion: 1, Action: FeedbackSkip, Ordinal: new(1)}
+	skip := Feedback{
+		RequestID:   id(66),
+		PlanVersion: 1,
+		Action:      FeedbackSkip,
+		Ordinal:     new(1),
+	}
 	if _, err := store.SubmitFeedback(ctx, id(2), goal, skip); !errors.Is(err, ErrNotFound) {
 		t.Fatal("a foreign learner submitted feedback:", err)
 	}
@@ -79,7 +84,13 @@ func TestPostgresFeedbackSkipKeepsHistoryWithoutGrantingMastery(t *testing.T) {
 	if _, err := store.SubmitFeedback(ctx, actor, goal, repeated); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale feedback changed the new plan:", err)
 	}
-	gen := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(90)}
+	gen := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(90),
+	}
 	_, old, err := store.Prepare(ctx, actor, goal, gen)
 	if err != nil || old == nil || old.Current || !findItem(*old, 1).Skipped ||
 		!equalTimes(findItem(*old, 1).ActivityStarted, findItem(started, 1).ActivityStarted) ||
@@ -116,7 +127,13 @@ func TestPostgresFeedbackPauseResumeAndResizeKeepStartedSteps(t *testing.T) {
 	submit := func(key int, action FeedbackAction, ordinal, minutes *int) error {
 		t.Helper()
 		_, err := store.SubmitFeedback(ctx, actor, goal,
-			Feedback{RequestID: id(key), PlanVersion: 1, Action: action, Ordinal: ordinal, WeeklyMinutes: minutes})
+			Feedback{
+				RequestID:     id(key),
+				PlanVersion:   1,
+				Action:        action,
+				Ordinal:       ordinal,
+				WeeklyMinutes: minutes,
+			})
 
 		return err
 	}
@@ -192,7 +209,12 @@ func TestPostgresFeedbackSetBudgetPreservesBigintGoalVersion(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO study_plan_feedback_state (goal_id) VALUES ($1)", goal); err != nil {
 		t.Fatal(err)
 	}
-	feedback := Feedback{RequestID: id(76), PlanVersion: 1, Action: FeedbackSetBudget, WeeklyMinutes: new(7)}
+	feedback := Feedback{
+		RequestID:     id(76),
+		PlanVersion:   1,
+		Action:        FeedbackSetBudget,
+		WeeklyMinutes: new(7),
+	}
 	if _, err := store.SubmitFeedback(ctx, actor, goal, feedback); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +243,12 @@ func TestPostgresFeedbackSkipCheckStillRequiresAnIndependentGrade(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	skip := Feedback{RequestID: id(68), PlanVersion: 1, Action: FeedbackSkip, Ordinal: new(3)}
+	skip := Feedback{
+		RequestID:   id(68),
+		PlanVersion: 1,
+		Action:      FeedbackSkip,
+		Ordinal:     new(3),
+	}
 	if _, err := store.SubmitFeedback(ctx, actor, goal, skip); err != nil {
 		t.Fatal(err)
 	}

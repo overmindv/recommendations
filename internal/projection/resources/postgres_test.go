@@ -80,18 +80,33 @@ func readProgress(t testing.TB, ctx context.Context, store *Store, origin Origin
 }
 
 func testProjectionRecord(id string, version int64, topic string, origin Origin) Record {
-	m := &Metadata{RevisionID: revisionID, Title: "Exercise", Topics: []TopicWeight{{ID: topic, Weight: 1}}}
+	m := &Metadata{
+		RevisionID: revisionID,
+		Title:      "Exercise",
+		Topics: []TopicWeight{{
+			ID:     topic,
+			Weight: 1,
+		}},
+	}
 	if origin == Content {
 		m.Type, m.Format = fixtureNote, fixtureFormat
 	} else {
 		m.Type, m.Difficulty = fixtureChoice, fixtureDifficulty
 	}
 
-	return Record{ID: id, Version: version, Metadata: m}
+	return Record{
+		ID:       id,
+		Version:  version,
+		Metadata: m,
+	}
 }
 
 func testProjectionEvent(id string, row Record) Event {
-	return Event{ID: id, Record: row, Fingerprint: sha256.Sum256([]byte(id))}
+	return Event{
+		ID:          id,
+		Record:      row,
+		Fingerprint: sha256.Sum256([]byte(id)),
+	}
 }
 
 func assertProjectedRow(t *testing.T, ctx context.Context, store *Store, state checkpoint, id string, version int64, hasMetadata bool, topics int) {
@@ -125,7 +140,11 @@ func TestTasksProjectionSwitchesSnapshotAndReplaysAtomically(t *testing.T) {
 	state := readProgress(t, ctx, store, Tasks)
 	firstRecord := testProjectionRecord(resourceID, 3, topicID, Tasks)
 	firstRecord.Metadata.EstimatedMinutes = new(7)
-	first := SnapshotPage{Watermark: 5, NextCursor: resourceID, Records: []Record{firstRecord}}
+	first := SnapshotPage{
+		Watermark:  5,
+		NextCursor: resourceID,
+		Records:    []Record{firstRecord},
+	}
 	if err := store.snapshotPage(ctx, state, first); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +153,10 @@ func TestTasksProjectionSwitchesSnapshotAndReplaysAtomically(t *testing.T) {
 	if state.Active != initial.Active || state.Cursor != resourceID || state.Watermark == nil || *state.Watermark != 5 {
 		t.Fatal("partial snapshot was exposed or not resumable:", state)
 	}
-	next := SnapshotPage{Watermark: 5, Records: []Record{testProjectionRecord(revisionID, 4, otherTopic, Tasks)}}
+	next := SnapshotPage{
+		Watermark: 5,
+		Records:   []Record{testProjectionRecord(revisionID, 4, otherTopic, Tasks)},
+	}
 	moved := next
 	moved.Watermark = 6
 	if err := restarted.snapshotPage(ctx, state, moved); !errors.Is(err, errInvalidPage) {
@@ -157,8 +179,12 @@ func TestTasksProjectionSwitchesSnapshotAndReplaysAtomically(t *testing.T) {
 
 	version := testProjectionRecord(resourceID, 6, otherTopic, Tasks)
 	version.Metadata.EstimatedMinutes = new(21)
-	if err := store.applyTasks(ctx, state, ChangePage{Watermark: 7, Through: 6, More: true,
-		Events: []Event{testProjectionEvent(sourceEventID, version)}}); err != nil {
+	if err := store.applyTasks(ctx, state, ChangePage{
+		Watermark: 7,
+		Through:   6,
+		More:      true,
+		Events:    []Event{testProjectionEvent(sourceEventID, version)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	state = readProgress(t, ctx, restarted, Tasks)
@@ -175,8 +201,11 @@ func TestTasksProjectionSwitchesSnapshotAndReplaysAtomically(t *testing.T) {
 		t.Fatal("long task remained in diagnostic index:", minutes, err)
 	}
 	version.Version, version.Metadata.Topics = 7, nil
-	if err := store.applyTasks(ctx, state, ChangePage{Watermark: 7, Through: 7,
-		Events: []Event{testProjectionEvent(secondEventID, version)}}); err != nil {
+	if err := store.applyTasks(ctx, state, ChangePage{
+		Watermark: 7,
+		Through:   7,
+		Events:    []Event{testProjectionEvent(secondEventID, version)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	state = readProgress(t, ctx, store, Tasks)
@@ -188,20 +217,31 @@ func TestContentProjectionDeduplicatesAndRejectsConflictingVersions(t *testing.T
 
 	ctx, store := resourceTestStore(t)
 	state := readProgress(t, ctx, store, Content)
-	pos := KafkaPosition{TopicID: "content-topic", Offsets: map[int32]int64{0: 11, 1: 15}}
+	pos := KafkaPosition{
+		TopicID: "content-topic",
+		Offsets: map[int32]int64{0: 11, 1: 15},
+	}
 	if err := store.beginSnapshot(ctx, state, &pos); err != nil {
 		t.Fatal(err)
 	}
 	state = readProgress(t, ctx, store, Content)
-	if err := store.snapshotPage(ctx, state, SnapshotPage{Watermark: 20,
-		Records: []Record{testProjectionRecord(resourceID, 0, topicID, Content)}}); err != nil {
+	if err := store.snapshotPage(ctx, state, SnapshotPage{
+		Watermark: 20,
+		Records:   []Record{testProjectionRecord(resourceID, 0, topicID, Content)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	state = readProgress(t, ctx, store, Content)
 	old := testProjectionEvent(sourceEventID, testProjectionRecord(resourceID, 22, topicID, Content))
-	remove := testProjectionEvent(secondEventID, Record{ID: resourceID, Version: 23})
+	remove := testProjectionEvent(secondEventID, Record{
+		ID:      resourceID,
+		Version: 23,
+	})
 	covered := testProjectionEvent(thirdEventID, testProjectionRecord(revisionID, 19, topicID, Content))
-	next := KafkaPosition{TopicID: pos.TopicID, Offsets: map[int32]int64{0: 13, 1: 17}}
+	next := KafkaPosition{
+		TopicID: pos.TopicID,
+		Offsets: map[int32]int64{0: 13, 1: 17},
+	}
 	if err := store.applyContent(ctx, state, next, []Event{remove, covered, old, old}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +258,10 @@ func TestContentProjectionDeduplicatesAndRejectsConflictingVersions(t *testing.T
 	valid := testProjectionEvent(thirdEventID, testProjectionRecord(revisionID, 24, otherTopic, Content))
 	conflict := remove
 	conflict.Fingerprint[0] ^= 1
-	next = KafkaPosition{TopicID: pos.TopicID, Offsets: map[int32]int64{0: 14, 1: 18}}
+	next = KafkaPosition{
+		TopicID: pos.TopicID,
+		Offsets: map[int32]int64{0: 14, 1: 18},
+	}
 	if err := store.applyContent(ctx, state, next, []Event{valid, conflict}, time.Time{}); !errors.Is(err, errEventConflict) {
 		t.Fatal("conflicting replay was not fenced:", err)
 	}
@@ -242,8 +285,10 @@ func TestPruneKeepsActiveAndPendingGenerations(t *testing.T) {
 	finish := func() {
 		t.Helper()
 		state := readProgress(t, ctx, store, Tasks)
-		if err := store.snapshotPage(ctx, state, SnapshotPage{Watermark: 1,
-			Records: []Record{testProjectionRecord(resourceID, 1, topicID, Tasks)}}); err != nil {
+		if err := store.snapshotPage(ctx, state, SnapshotPage{
+			Watermark: 1,
+			Records:   []Record{testProjectionRecord(resourceID, 1, topicID, Tasks)},
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -255,8 +300,11 @@ func TestPruneKeepsActiveAndPendingGenerations(t *testing.T) {
 	active := readProgress(t, ctx, store, Tasks)
 	rebuild()
 	pending := readProgress(t, ctx, store, Tasks)
-	if err := store.snapshotPage(ctx, pending, SnapshotPage{Watermark: 1, NextCursor: resourceID,
-		Records: []Record{testProjectionRecord(resourceID, 1, topicID, Tasks)}}); err != nil {
+	if err := store.snapshotPage(ctx, pending, SnapshotPage{
+		Watermark:  1,
+		NextCursor: resourceID,
+		Records:    []Record{testProjectionRecord(resourceID, 1, topicID, Tasks)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for range 30 {
@@ -306,7 +354,11 @@ func BenchmarkResourceReplay(b *testing.B) {
 				for start := 0; start < len(events); start += size {
 					part := events[start : start+size]
 					last := part[len(part)-1].Record.Version
-					if err := store.applyTasks(ctx, state, ChangePage{Watermark: last, Through: last, Events: part}); err != nil {
+					if err := store.applyTasks(ctx, state, ChangePage{
+						Watermark: last,
+						Through:   last,
+						Events:    part,
+					}); err != nil {
 						b.Fatal(err)
 					}
 					state.Through, state.Revision = last, state.Revision+1

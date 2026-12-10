@@ -30,11 +30,23 @@ func (s *materialRPCFixture) SnapshotMaterials(ctx context.Context, request *con
 		return nil, status.Error(codes.PermissionDenied, "wrong service metadata or page bounds")
 	}
 
-	return &contentpb.SnapshotMaterialsResponse{Watermark: 3, Entries: []*contentpb.MaterialSnapshotEntry{
-		{MaterialId: resourceID, RevisionId: revisionID, Version: 2, Metadata: &contentpb.MaterialSnapshotMetadata{
-			Title: "A published note", Type: "note", Format: "typst", TopicIds: []string{topicID}, EstimatedMinutes: 12,
-		}},
-	}}, nil
+	return &contentpb.SnapshotMaterialsResponse{
+		Watermark: 3,
+		Entries: []*contentpb.MaterialSnapshotEntry{
+			{
+				MaterialId: resourceID,
+				RevisionId: revisionID,
+				Version:    2,
+				Metadata: &contentpb.MaterialSnapshotMetadata{
+					Title:            "A published note",
+					Type:             "note",
+					Format:           "typst",
+					TopicIds:         []string{topicID},
+					EstimatedMinutes: 12,
+				},
+			},
+		},
+	}, nil
 }
 
 func (s *materialRPCFixture) CheckMaterialAvailability(ctx context.Context, request *contentpb.CheckMaterialAvailabilityRequest) (*contentpb.CheckMaterialAvailabilityResponse, error) {
@@ -42,9 +54,14 @@ func (s *materialRPCFixture) CheckMaterialAvailability(ctx context.Context, requ
 		return nil, status.Error(codes.PermissionDenied, "wrong service metadata or batch")
 	}
 
-	return &contentpb.CheckMaterialAvailabilityResponse{Resources: []*contentpb.MaterialVersionKey{
-		{MaterialId: resourceID, RevisionId: revisionID},
-	}}, nil
+	return &contentpb.CheckMaterialAvailabilityResponse{
+		Resources: []*contentpb.MaterialVersionKey{
+			{
+				MaterialId: resourceID,
+				RevisionId: revisionID,
+			},
+		},
+	}, nil
 }
 
 func TestContentClientUsesCatalogScopeAndExactVersions(t *testing.T) {
@@ -56,7 +73,9 @@ func TestContentClientUsesCatalogScopeAndExactVersions(t *testing.T) {
 	}
 	token := strings.Repeat("c", 32)
 	server := grpc.NewServer()
-	fixture := &materialRPCFixture{token: token}
+	fixture := &materialRPCFixture{
+		token: token,
+	}
 	contentpb.RegisterContentServiceServer(server, fixture)
 	contentpb.RegisterMaterialCatalogServiceServer(server, fixture)
 	go func() { _ = server.Serve(listener) }()

@@ -32,9 +32,16 @@ func BenchmarkResourceFeedback(b *testing.B) {
 	}
 	var input planner.LearningRequest
 	for i := range candidates {
-		input.Resources = append(input.Resources, planner.StudyResource{Candidate: ranking.Candidate{
-			ResourceKey: ranking.ResourceKey{Kind: ranking.Practice, ID: id(1000 + i), RevisionID: id(20000 + i)}, Available: true,
-		}})
+		input.Resources = append(input.Resources, planner.StudyResource{
+			Candidate: ranking.Candidate{
+				ResourceKey: ranking.ResourceKey{
+					Kind:       ranking.Practice,
+					ID:         id(1000 + i),
+					RevisionID: id(20000 + i),
+				},
+				Available: true,
+			},
+		})
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -59,7 +66,10 @@ func TestPostgresResourceFeedbackUsesLatestHintAndExactResource(t *testing.T) {
 	}
 	for i, action := range []FeedbackAction{FeedbackTooEasy, FeedbackTooHard, FeedbackNotRelevant} {
 		if _, err := store.SubmitFeedback(ctx, actor, goal, Feedback{
-			RequestID: id(74 + i), PlanVersion: 1, Action: action, Ordinal: new(2),
+			RequestID:   id(74 + i),
+			PlanVersion: 1,
+			Action:      action,
+			Ordinal:     new(2),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +79,9 @@ func TestPostgresResourceFeedbackUsesLatestHintAndExactResource(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT statement_timestamp()").Scan(&now); err != nil {
 		t.Fatal(err)
 	}
-	input := planner.LearningRequest{Resources: rows}
+	input := planner.LearningRequest{
+		Resources: rows,
+	}
 	if err := applyResourceFeedback(ctx, pool, goal, []string{topic}, &input, now); err != nil {
 		t.Fatal(err)
 	}

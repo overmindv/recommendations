@@ -52,7 +52,11 @@ func TestPostgresEvidenceRollback(t *testing.T) {
 	ctx := t.Context()
 	wire := outcomeFixture(namespace(t), 1, 2, 3, 4)
 	msg := decodeMessage(evidenceRecord(t, TasksTopic, wire.AggregateID, 1, wire), activity.DefaultLearningTopic)
-	if err := store.apply(ctx, []message{msg, {topic: TasksTopic, offset: -1, reject: invalidEvent}}); err == nil {
+	if err := store.apply(ctx, []message{msg, {
+		topic:  TasksTopic,
+		offset: -1,
+		reject: invalidEvent,
+	}}); err == nil {
 		t.Fatal("invalid database batch did not roll back")
 	}
 	var inbox, outcomes int

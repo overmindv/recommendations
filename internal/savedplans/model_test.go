@@ -7,12 +7,34 @@ import (
 )
 
 func sample() Document {
-	return Document{Goal: "Junior AI", Minutes: 60, SessionCount: 3, TopicIDs: []string{}, Materials: []Material{{ID: "python", Title: "Python", URL: "https://docs.python.org/3/tutorial/", Minutes: 25, Status: statusDone}}, Tasks: []Task{{ID: "00000000-0000-4000-8000-000000000001", VersionID: "00000000-0000-4000-8000-000000000002", Title: "Task", Minutes: 10, Completed: true}}}
+	return Document{
+		Goal:         "Junior AI",
+		Minutes:      60,
+		SessionCount: 3,
+		TopicIDs:     []string{},
+		Materials: []Material{{
+			ID:      "python",
+			Title:   "Python",
+			URL:     "https://docs.python.org/3/tutorial/",
+			Minutes: 25,
+			Status:  statusDone,
+		}},
+		Tasks: []Task{{
+			ID:        "00000000-0000-4000-8000-000000000001",
+			VersionID: "00000000-0000-4000-8000-000000000002",
+			Title:     "Task",
+			Minutes:   10,
+			Completed: true,
+		}},
+	}
 }
 func TestPublicRedactionAndCopyDoNotMutateOwner(t *testing.T) {
 	t.Parallel()
 
-	p := Plan{Owner: "owner", Document: sample()}
+	p := Plan{
+		Owner:    "owner",
+		Document: sample(),
+	}
 	public := Expose(p, "visitor")
 	if public.IsOwner || public.Document.Materials[0].Status != statusTODO || public.Document.Tasks[0].Completed {
 		t.Fatal("progress leaked")
@@ -31,7 +53,12 @@ func TestRefreshPreservesWorkAndDeduplicates(t *testing.T) {
 	old := sample()
 	next := sample()
 	next.Materials[0].Status = statusTODO
-	next.Materials = append(next.Materials, Material{ID: "numpy", URL: "https://numpy.org/", Minutes: 25, Status: statusTODO})
+	next.Materials = append(next.Materials, Material{
+		ID:      "numpy",
+		URL:     "https://numpy.org/",
+		Minutes: 25,
+		Status:  statusTODO,
+	})
 	next.Tasks = nil
 	got, err := Merge(old, next)
 	if err != nil || len(got.Materials) != 2 || got.Materials[0].Status != statusDone || len(got.Tasks) != 1 {
@@ -69,7 +96,9 @@ func TestSummaryBoundsListAndPreservesCounts(t *testing.T) {
 	}
 	list := []Plan{}
 	for i := 0; i < 50; i++ {
-		list = append(list, Summary(Plan{Document: d}))
+		list = append(list, Summary(Plan{
+			Document: d,
+		}))
 	}
 	raw, err := json.Marshal(list)
 	if err != nil || len(raw) > 8<<20 {

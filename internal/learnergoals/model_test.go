@@ -14,11 +14,18 @@ func testID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", 
 
 func validGoal() Input {
 	return Input{
-		Title: "Графы", TemplateVersion: "algorithms:2", TargetTopics: []string{testID(1), testID(2)},
-		WeeklyMinutes: 60, Active: true,
+		Title:           "Графы",
+		TemplateVersion: "algorithms:2",
+		TargetTopics:    []string{testID(1), testID(2)},
+		WeeklyMinutes:   60,
+		Active:          true,
 		Preferences: Preferences{
-			Languages: []string{"go", "python"}, Formats: []string{"practice"},
-			SelfAssessments: []SelfAssessment{{TopicID: testID(1), Level: "beginner"}},
+			Languages: []string{"go", "python"},
+			Formats:   []string{"practice"},
+			SelfAssessments: []SelfAssessment{{
+				TopicID: testID(1),
+				Level:   "beginner",
+			}},
 		},
 	}
 }
@@ -70,10 +77,18 @@ func TestDeadlineUsesLearnerCalendar(t *testing.T) {
 	in := validGoal()
 	in.Deadline = testDeadline
 	now := time.Date(2026, 11, 19, 2, 0, 0, 0, time.UTC)
-	if err := checkDeadline(in, Availability{AvailabilityInput: AvailabilityInput{Timezone: "America/Los_Angeles"}}, now); err != nil {
+	if err := checkDeadline(in, Availability{
+		AvailabilityInput: AvailabilityInput{
+			Timezone: "America/Los_Angeles",
+		},
+	}, now); err != nil {
 		t.Error("same local day was rejected", err)
 	}
-	if err := checkDeadline(in, Availability{AvailabilityInput: AvailabilityInput{Timezone: "UTC"}}, now); !errors.Is(err, ErrInvalid) {
+	if err := checkDeadline(in, Availability{
+		AvailabilityInput: AvailabilityInput{
+			Timezone: "UTC",
+		},
+	}, now); !errors.Is(err, ErrInvalid) {
 		t.Error("past UTC date was accepted", err)
 	}
 	for _, zone := range []string{
@@ -82,7 +97,10 @@ func TestDeadlineUsesLearnerCalendar(t *testing.T) {
 		"../../etc/passwd",
 		"No/Such",
 	} {
-		if err := (AvailabilityInput{WeeklyMinutes: 120, Timezone: zone}).validate(); !errors.Is(err, ErrInvalid) {
+		if err := (AvailabilityInput{
+			WeeklyMinutes: 120,
+			Timezone:      zone,
+		}).validate(); !errors.Is(err, ErrInvalid) {
 			t.Error("invalid timezone accepted", zone)
 		}
 	}

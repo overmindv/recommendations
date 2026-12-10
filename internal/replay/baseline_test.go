@@ -32,7 +32,13 @@ func TestReplayRefreshesAffectedBaseline(t *testing.T) {
 		_, _ = pool.Exec(cleanup, `DELETE FROM learner_goals WHERE id=$1`, goal)
 		_, _ = pool.Exec(cleanup, `DELETE FROM learner_availability WHERE user_id=$1`, actor)
 	})
-	policy := mastery.Policy{Revision: "replay-refresh-test", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 3000, DemonstratedBPS: 8000, MinWeightedTasks: 1}
+	policy := mastery.Policy{
+		Revision:         "replay-refresh-test",
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        3000,
+		DemonstratedBPS:  8000,
+		MinWeightedTasks: 1,
+	}
 	baselines, err := mastery.NewPostgres(ctx, pool, policy)
 	if err != nil {
 		t.Fatal(err)
@@ -61,14 +67,18 @@ func TestReplayRefreshesAffectedBaseline(t *testing.T) {
 	if err != nil || unchanged.Topics[0].SampleCount != 0 {
 		t.Fatal("partial baseline switch", unchanged, err)
 	}
-	if err = store.Activate(ctx, id, ActivationOptions{Mastery: &policy}); err != nil {
+	if err = store.Activate(ctx, id, ActivationOptions{
+		Mastery: &policy,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := baselines.Get(ctx, actor, goal)
 	if err != nil || after.Topics[0].SampleCount != 1 || after.Topics[0].ScoreBPS == nil || *after.Topics[0].ScoreBPS != 10000 {
 		t.Fatal("baseline not recomputed", after, err)
 	}
-	if err = store.Activate(ctx, id, ActivationOptions{Mastery: &policy}); err != nil {
+	if err = store.Activate(ctx, id, ActivationOptions{
+		Mastery: &policy,
+	}); err != nil {
 		t.Fatal("activation retry", err)
 	}
 }
@@ -90,10 +100,23 @@ func TestReplayReopensVerifiedGoalWithoutSchedulingPausedPlan(t *testing.T) {
 			t.Error("remove replay fixtures:", err)
 		}
 	})
-	rank := ranking.Policy{Version: "replay-goal", TargetBPS: 8000, PrerequisiteMinBPS: 7000,
-		MediumDifficultyBPS: 5000, HardDifficultyBPS: 9000, Weights: ranking.Factors{Gap: 1}}
-	policy := mastery.Policy{Revision: "replay-goal", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 3000,
-		DemonstratedBPS: 8000, MinWeightedTasks: 1}
+	rank := ranking.Policy{
+		Version:             "replay-goal",
+		TargetBPS:           8000,
+		PrerequisiteMinBPS:  7000,
+		MediumDifficultyBPS: 5000,
+		HardDifficultyBPS:   9000,
+		Weights: ranking.Factors{
+			Gap: 1,
+		},
+	}
+	policy := mastery.Policy{
+		Revision:         "replay-goal",
+		Algorithm:        mastery.AlgorithmVersion,
+		GapMaxBPS:        3000,
+		DemonstratedBPS:  8000,
+		MinWeightedTasks: 1,
+	}
 	var seed pgx.Batch
 	seed.Queue("INSERT INTO learner_availability(user_id,weekly_minutes,timezone) VALUES($1,120,'UTC')", actor)
 	seed.Queue(`INSERT INTO learner_goals (id,user_id,title,target_topics,weekly_minutes,active,preferences)
@@ -143,7 +166,9 @@ func TestReplayReopensVerifiedGoalWithoutSchedulingPausedPlan(t *testing.T) {
 		}
 	}
 	first := eventFixture(t, actor, submission, task, topic, 1, "accepted")
-	activate(ActivationOptions{CompletionChecks: true}, first)
+	activate(ActivationOptions{
+		CompletionChecks: true,
+	}, first)
 	assertEvent(1, goalcompletion.Completed)
 	correction := eventFixture(t, actor, submission, task, topic, 2, "wrong_answer")
 	activate(ActivationOptions{}, first, correction)

@@ -26,7 +26,13 @@ func TestPostgresExplanationKeepsOriginalEvidenceAndChecksOwnership(t *testing.T
 	ctx, pool := t.Context(), studyTestPool(t)
 	id, store := studySeed(t, pool), NewPostgres(pool)
 	actor, peer, goal := id(1), id(2), id(3)
-	input := Generation{Expected: Expected{GoalVersion: 1, AvailabilityVersion: 1}, RequestID: id(80)}
+	input := Generation{
+		Expected: Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+		},
+		RequestID: id(80),
+	}
 	source, _, err := store.Prepare(ctx, actor, goal, input)
 	if err != nil {
 		t.Fatal(err)

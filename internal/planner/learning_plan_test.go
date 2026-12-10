@@ -18,9 +18,19 @@ func studyID(n int) string {
 
 func learningPolicy() ranking.Policy {
 	return ranking.Policy{
-		Version: "test-v1", TargetBPS: 8000, UnknownGapBPS: 5000, PrerequisiteMinBPS: 7500,
-		MediumDifficultyBPS: 5000, HardDifficultyBPS: 9000,
-		Weights: ranking.Factors{Gap: 4, Difficulty: 3, Duration: 1, Variety: 2, DueReview: 6},
+		Version:             "test-v1",
+		TargetBPS:           8000,
+		UnknownGapBPS:       5000,
+		PrerequisiteMinBPS:  7500,
+		MediumDifficultyBPS: 5000,
+		HardDifficultyBPS:   9000,
+		Weights: ranking.Factors{
+			Gap:        4,
+			Difficulty: 3,
+			Duration:   1,
+			Variety:    2,
+			DueReview:  6,
+		},
 	}
 }
 
@@ -30,10 +40,20 @@ func testStudyResource(id, topic int, stage StudyStage, minutes int) StudyResour
 		kind, difficulty = ranking.Theory, ""
 	}
 
-	return StudyResource{Candidate: ranking.Candidate{
-		ResourceKey: ranking.ResourceKey{Kind: kind, ID: studyID(id), RevisionID: studyID(10000 + id)},
-		TopicID:     studyID(topic), Minutes: minutes, Available: true, Difficulty: difficulty,
-	}, IndependentCheck: stage == StudyCheck}
+	return StudyResource{
+		Candidate: ranking.Candidate{
+			ResourceKey: ranking.ResourceKey{
+				Kind:       kind,
+				ID:         studyID(id),
+				RevisionID: studyID(10000 + id),
+			},
+			TopicID:    studyID(topic),
+			Minutes:    minutes,
+			Available:  true,
+			Difficulty: difficulty,
+		},
+		IndependentCheck: stage == StudyCheck,
+	}
 }
 
 func studyTriplet(topic, firstID, minutes int) []StudyResource {
@@ -50,10 +70,20 @@ func learningFixture() (time.Time, LearningRequest) {
 		TargetTopicIDs: []string{studyID(3)},
 		Topics: map[string]ranking.Topic{
 			studyID(1): {},
-			studyID(2): {Prerequisites: []string{studyID(1)}},
-			studyID(3): {Prerequisites: []string{studyID(2)}},
+			studyID(2): {
+				Prerequisites: []string{studyID(1)},
+			},
+			studyID(3): {
+				Prerequisites: []string{studyID(2)},
+			},
 		},
-		Budget:  StudyBudget{Timezone: "UTC", AvailableMinutes: 140, GoalMinutes: 100, ReservedMinutes: 70, MaxWeeks: 3},
+		Budget: StudyBudget{
+			Timezone:         "UTC",
+			AvailableMinutes: 140,
+			GoalMinutes:      100,
+			ReservedMinutes:  70,
+			MaxWeeks:         3,
+		},
 		Ranking: learningPolicy(),
 	}
 	for n := 1; n <= 3; n++ {
@@ -173,7 +203,12 @@ func TestLearningPlanHonorsDelayedCheckExpiry(t *testing.T) {
 
 	now, in := learningFixture()
 	in.TargetTopicIDs = []string{studyID(1)}
-	in.Topics[studyID(1)] = ranking.Topic{Knowledge: &ranking.Knowledge{ScoreBPS: 9000, Sufficient: true}}
+	in.Topics[studyID(1)] = ranking.Topic{
+		Knowledge: &ranking.Knowledge{
+			ScoreBPS:   9000,
+			Sufficient: true,
+		},
+	}
 	due := testStudyResource(90, 1, StudyCheck, 10)
 	due.DueReview = true
 	due.ReviewExpiresAt = now.AddDate(0, 0, 7)
@@ -195,7 +230,9 @@ func TestLearningPlanRejectsIncompleteOrCyclicGraph(t *testing.T) {
 
 	now, in := learningFixture()
 	for _, bad := range []string{studyID(3), studyID(100)} {
-		in.Topics[studyID(1)] = ranking.Topic{Prerequisites: []string{bad}}
+		in.Topics[studyID(1)] = ranking.Topic{
+			Prerequisites: []string{bad},
+		}
 		if _, err := BuildLearningPlan(t.Context(), now, in); !errors.Is(err, ErrInvalidInput) {
 			t.Fatal("unexpected validation of incomplete or cyclic graph:", err)
 		}
@@ -216,7 +253,9 @@ func BenchmarkBuildLearningPlan(b *testing.B) {
 	for root := 1; root <= 16; root++ {
 		id := studyID(root)
 		request.TargetTopicIDs = append(request.TargetTopicIDs, id)
-		request.Topics[id] = ranking.Topic{Prerequisites: []string{studyID(16 + root*3 - 2), studyID(16 + root*3 - 1), studyID(16 + root*3)}}
+		request.Topics[id] = ranking.Topic{
+			Prerequisites: []string{studyID(16 + root*3 - 2), studyID(16 + root*3 - 1), studyID(16 + root*3)},
+		}
 	}
 	for topic := 1; topic <= 64; topic++ {
 		if _, ok := request.Topics[studyID(topic)]; !ok {

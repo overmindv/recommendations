@@ -59,7 +59,10 @@ func TestEligibilityUsesActiveTopicsAndOwnerVersions(t *testing.T) {
 	if err := store.beginSnapshot(ctx, state, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.snapshotPage(ctx, readProgress(t, ctx, store, Tasks), SnapshotPage{Watermark: 4, Records: rows}); err != nil {
+	if err := store.snapshotPage(ctx, readProgress(t, ctx, store, Tasks), SnapshotPage{
+		Watermark: 4,
+		Records:   rows,
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,10 +82,27 @@ func TestEligibilityUsesActiveTopicsAndOwnerVersions(t *testing.T) {
 	})
 	e := newEligibility(store, owner, materialOwner)
 	eligible, selectionErr := e.PracticeTasks(ctx, []planner.Task{
-		{ID: resourceID, TaskVersionID: revisionID, TopicID: topicID, Title: "Untrusted title"},
-		{ID: staleID, TaskVersionID: revisionID, TopicID: topicID},
-		{ID: hiddenID, TaskVersionID: revisionID, TopicID: otherTopic},
-		{ID: unknownID, TaskVersionID: revisionID, TopicID: topicID},
+		{
+			ID:            resourceID,
+			TaskVersionID: revisionID,
+			TopicID:       topicID,
+			Title:         "Untrusted title",
+		},
+		{
+			ID:            staleID,
+			TaskVersionID: revisionID,
+			TopicID:       topicID,
+		},
+		{
+			ID:            hiddenID,
+			TaskVersionID: revisionID,
+			TopicID:       otherTopic,
+		},
+		{
+			ID:            unknownID,
+			TaskVersionID: revisionID,
+			TopicID:       topicID,
+		},
 	})
 	if selectionErr != nil || len(eligible) != 1 || eligible[0].ID != resourceID ||
 		eligible[0].CatalogMinutes != estimated || eligible[0].Title != "Exercise" {
@@ -95,11 +115,17 @@ func TestEligibilityUsesActiveTopicsAndOwnerVersions(t *testing.T) {
 	for _, row := range materialRows {
 		row.Metadata.EstimatedMinutes = &estimated
 	}
-	position := KafkaPosition{TopicID: "fixture", Offsets: map[int32]int64{0: 0}}
+	position := KafkaPosition{
+		TopicID: "fixture",
+		Offsets: map[int32]int64{0: 0},
+	}
 	if err := store.beginSnapshot(ctx, readProgress(t, ctx, store, Content), &position); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.snapshotPage(ctx, readProgress(t, ctx, store, Content), SnapshotPage{Watermark: 2, Records: materialRows}); err != nil {
+	if err := store.snapshotPage(ctx, readProgress(t, ctx, store, Content), SnapshotPage{
+		Watermark: 2,
+		Records:   materialRows,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	selected, err := e.OutlineMaterials(ctx, []string{otherTopic, topicID}, []string{materialref.Encode(activeMaterial, otherTopic)})
@@ -116,7 +142,10 @@ func TestOwnerChecksAreBoundedAndDoNotReturnPartialApproval(t *testing.T) {
 
 	keys := make([]VersionKey, planner.MaxTasks)
 	for i := range keys {
-		keys[i] = VersionKey{ID: fmt.Sprintf("a1000000-0000-4000-8000-%012x", i+1), RevisionID: revisionID}
+		keys[i] = VersionKey{
+			ID:         fmt.Sprintf("a1000000-0000-4000-8000-%012x", i+1),
+			RevisionID: revisionID,
+		}
 	}
 	var inFlight, peak atomic.Int32
 	check := availabilityFunc(func(ctx context.Context, batch []VersionKey) (map[VersionKey]bool, error) {
@@ -186,7 +215,9 @@ func BenchmarkProjectedTaskLookup(b *testing.B) {
 			}
 			keys := make([]lookupKey, 0, size)
 			for rows.Next() {
-				key := lookupKey{TopicID: topicID}
+				key := lookupKey{
+					TopicID: topicID,
+				}
 				if err := rows.Scan(&key.ID, &key.RevisionID); err != nil {
 					rows.Close()
 					b.Fatal(err)

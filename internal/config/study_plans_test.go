@@ -26,7 +26,15 @@ func TestStudyPlansRequireExplicitPolicy(t *testing.T) {
 	if _, err := loadStudyPlans(Config{}); err == nil {
 		t.Fatal("study plans enabled without live projections")
 	}
-	prerequisites := Config{Resources: Resources{Enabled: true}, Evidence: Evidence{Enabled: true}, Mastery: &mastery.Policy{}}
+	prerequisites := Config{
+		Resources: Resources{
+			Enabled: true,
+		},
+		Evidence: Evidence{
+			Enabled: true,
+		},
+		Mastery: &mastery.Policy{},
+	}
 	const policy = testStudyRanking
 	t.Setenv("RECOMMENDATIONS_STUDY_RANKING_POLICY", policy)
 	t.Setenv("RECOMMENDATIONS_STUDY_RECENT_WINDOW", "24h")
@@ -124,8 +132,17 @@ func TestStudyMetricsRequireSeparateScrapeToken(t *testing.T) {
 	t.Setenv("RECOMMENDATIONS_STUDY_RANKING_POLICY", testStudyRanking)
 	apiToken := strings.Repeat("a", 32)
 	ownerToken := strings.Repeat("t", 32)
-	prerequisites := Config{ServiceToken: apiToken, Resources: Resources{Enabled: true, TasksToken: ownerToken},
-		Evidence: Evidence{Enabled: true}, Mastery: &mastery.Policy{}}
+	prerequisites := Config{
+		ServiceToken: apiToken,
+		Resources: Resources{
+			Enabled:    true,
+			TasksToken: ownerToken,
+		},
+		Evidence: Evidence{
+			Enabled: true,
+		},
+		Mastery: &mastery.Policy{},
+	}
 	for _, token := range []string{apiToken, ownerToken, "short", strings.Repeat("s", 32) + "\n", strings.Repeat("s", 257)} {
 		t.Setenv("RECOMMENDATIONS_STUDY_METRICS_TOKEN", token)
 		if _, err := loadStudyPlans(prerequisites); err == nil {

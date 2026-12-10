@@ -21,8 +21,18 @@ func TestPostgresDiagnosticFinalization(t *testing.T) {
 
 	ctx, pool, id := t.Context(), diagnosticPool(t), diagnosticIDs(t)
 	owner, peer, target, unassigned, prerequisite := id(1), id(2), id(3), id(4), id(5)
-	first := diagnostic.Candidate{TaskID: id(6), VersionID: id(7), TopicID: target, Minutes: 5}
-	second := diagnostic.Candidate{TaskID: id(8), VersionID: id(9), TopicID: prerequisite, Minutes: 5}
+	first := diagnostic.Candidate{
+		TaskID:    id(6),
+		VersionID: id(7),
+		TopicID:   target,
+		Minutes:   5,
+	}
+	second := diagnostic.Candidate{
+		TaskID:    id(8),
+		VersionID: id(9),
+		TopicID:   prerequisite,
+		Minutes:   5,
+	}
 	partialFirst, partialSecond := first, second
 	partialFirst.TaskID, partialFirst.VersionID = id(40), id(41)
 	partialSecond.TaskID, partialSecond.VersionID = id(42), id(43)
@@ -35,9 +45,10 @@ func TestPostgresDiagnosticFinalization(t *testing.T) {
 	batch := &pgx.Batch{}
 	batch.Queue("INSERT INTO learner_availability (user_id, weekly_minutes, timezone) VALUES ($1, 60, 'UTC'), ($2, 60, 'UTC')", owner, peer)
 	for _, entry := range []struct {
-		goal, session string
-		minutesAgo    int
-		partial       bool
+		goal       string
+		session    string
+		minutesAgo int
+		partial    bool
 	}{
 		{goal, session, 8, false}, {partialGoal, partialSession, 25, true}, {skipGoal, skippedSession, 2, false},
 	} {
@@ -142,9 +153,24 @@ func TestPostgresDiagnosticFinalization(t *testing.T) {
 		t.Fatal("untrusted results entered the preview or an incomplete session closed:", preview)
 	}
 	wantTopics := []diagnostic.TopicCoverage{
-		{TopicID: target, Assigned: 1, Assessed: 1, Observation: "not_demonstrated", Uncertainty: "limited"},
-		{TopicID: unassigned, Observation: diagnostic.BaselineUnknown, Uncertainty: "no_evidence"},
-		{TopicID: prerequisite, Assigned: 1, Observation: diagnostic.BaselineUnknown, Uncertainty: "no_evidence"},
+		{
+			TopicID:     target,
+			Assigned:    1,
+			Assessed:    1,
+			Observation: "not_demonstrated",
+			Uncertainty: "limited",
+		},
+		{
+			TopicID:     unassigned,
+			Observation: diagnostic.BaselineUnknown,
+			Uncertainty: "no_evidence",
+		},
+		{
+			TopicID:     prerequisite,
+			Assigned:    1,
+			Observation: diagnostic.BaselineUnknown,
+			Uncertainty: "no_evidence",
+		},
 	}
 	if !reflect.DeepEqual(preview.Report.Topics, wantTopics) {
 		t.Fatal("incorrect topic coverage:", preview.Report.Topics)

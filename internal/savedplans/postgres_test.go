@@ -29,7 +29,9 @@ func TestPostgresPlanLifecycle(t *testing.T) {
 	}
 	defer pool.Close()
 	ctx := context.Background()
-	store := &Postgres{Pool: pool}
+	store := &Postgres{
+		Pool: pool,
+	}
 	owner := "00000000-0000-4000-8000-000000000081"
 	other := "00000000-0000-4000-8000-000000000082"
 	id := "00000000-0000-4000-8000-000000000083"
@@ -37,24 +39,41 @@ func TestPostgresPlanLifecycle(t *testing.T) {
 	defer func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM saved_learning_plans WHERE id=ANY($1::uuid[])", []string{id, copyID})
 	}()
-	p, err := store.Create(ctx, owner, Input{ID: id, Document: sample()})
+	p, err := store.Create(ctx, owner, Input{
+		ID:       id,
+		Document: sample(),
+	})
 	if err != nil || p.Public || !p.IsOwner || p.Document.Materials[0].Status != statusTODO {
 		t.Fatal(p, err)
 	}
 	if _, err = store.Get(ctx, id, other); !errors.Is(err, ErrNotFound) {
 		t.Fatal("private read allowed", err)
 	}
-	if _, err = store.Change(ctx, id, other, "visibility", Input{Revision: 1, Public: true}); !errors.Is(err, ErrNotFound) {
+	if _, err = store.Change(ctx, id, other, "visibility", Input{
+		Revision: 1,
+		Public:   true,
+	}); !errors.Is(err, ErrNotFound) {
 		t.Fatal("cross-owner write")
 	}
-	p, err = store.Change(ctx, id, owner, "material", Input{Revision: p.Revision, MaterialID: "python", Status: statusDone})
+	p, err = store.Change(ctx, id, owner, "material", Input{
+		Revision:   p.Revision,
+		MaterialID: "python",
+		Status:     statusDone,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.Change(ctx, id, owner, "material", Input{Revision: 1, MaterialID: "python", Status: statusTODO}); !errors.Is(err, ErrConflict) {
+	if _, err = store.Change(ctx, id, owner, "material", Input{
+		Revision:   1,
+		MaterialID: "python",
+		Status:     statusTODO,
+	}); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale write accepted")
 	}
-	p, err = store.Change(ctx, id, owner, "visibility", Input{Revision: p.Revision, Public: true})
+	p, err = store.Change(ctx, id, owner, "visibility", Input{
+		Revision: p.Revision,
+		Public:   true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +85,10 @@ func TestPostgresPlanLifecycle(t *testing.T) {
 	if err != nil || clone.Public || clone.Document.Materials[0].Status != statusTODO {
 		t.Fatal(clone, err)
 	}
-	p, err = store.Change(ctx, id, owner, "visibility", Input{Revision: p.Revision, Public: false})
+	p, err = store.Change(ctx, id, owner, "visibility", Input{
+		Revision: p.Revision,
+		Public:   false,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

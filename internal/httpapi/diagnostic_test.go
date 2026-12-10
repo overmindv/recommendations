@@ -71,7 +71,11 @@ func TestPostgresDiagnosticSessions(t *testing.T) {
 	seen, selected, supporting := id(11), id(12), id(13)
 	batch := &pgx.Batch{}
 	batch.Queue("INSERT INTO learner_availability (user_id, weekly_minutes, timezone) VALUES ($1, 60, 'UTC'), ($2, 60, 'UTC')", actor, peer)
-	for _, entry := range []struct{ id, topic, owner string }{
+	for _, entry := range []struct {
+		id    string
+		topic string
+		owner string
+	}{
 		{goal, target, actor}, {scarce, empty, actor}, {expired, target, actor}, {skipFirst, target, actor}, {fresh, target, peer},
 	} {
 		batch.Queue(`INSERT INTO learner_goals (id, user_id, title, target_topics, weekly_minutes, active, preferences)
@@ -88,8 +92,9 @@ func TestPostgresDiagnosticSessions(t *testing.T) {
 	batch.Queue(`INSERT INTO catalog_projected_prerequisites (generation, topic_id, prerequisite_id, revision, tombstone)
 		VALUES (1, $1, $2, 1, false), (1, $1, $3, 1, false)`, target, prerequisite, inactive)
 	for _, entry := range []struct {
-		id, topic string
-		minutes   int
+		id      string
+		topic   string
+		minutes int
 	}{
 		{seen, target, 2}, {selected, target, 4}, {supporting, prerequisite, 3}, {id(15), inactive, 1},
 	} {

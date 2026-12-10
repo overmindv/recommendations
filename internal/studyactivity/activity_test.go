@@ -9,8 +9,18 @@ import (
 const testID = "00000000-0000-0000-0000-000000000001"
 
 func inputAt(at time.Time) Input {
-	return Input{ClientEventID: testID, SessionID: testID, ResourceKind: "content", ResourceID: testID,
-		ResourceRevisionID: testID, Kind: Heartbeat, OccurredAt: at, DurationSeconds: math.MaxInt64, Visible: true, Active: true}
+	return Input{
+		ClientEventID:      testID,
+		SessionID:          testID,
+		ResourceKind:       "content",
+		ResourceID:         testID,
+		ResourceRevisionID: testID,
+		Kind:               Heartbeat,
+		OccurredAt:         at,
+		DurationSeconds:    math.MaxInt64,
+		Visible:            true,
+		Active:             true,
+	}
 }
 
 func TestAcceptedTimeBounds(t *testing.T) {

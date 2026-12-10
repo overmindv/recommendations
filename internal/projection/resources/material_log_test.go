@@ -39,7 +39,11 @@ func TestMaterialLogResumesFromCommittedPosition(t *testing.T) {
 	defer broker.Close()
 
 	create := kmsg.NewPtrCreateTopicsRequest()
-	create.Topics = []kmsg.CreateTopicsRequestTopic{{Topic: topic, NumPartitions: 2, ReplicationFactor: 1}}
+	create.Topics = []kmsg.CreateTopicsRequestTopic{{
+		Topic:             topic,
+		NumPartitions:     2,
+		ReplicationFactor: 1,
+	}}
 	created, createErr := create.RequestWith(ctx, broker)
 	if createErr != nil || len(created.Topics) != 1 || created.Topics[0].ErrorCode != 0 {
 		t.Fatal("could not create Kafka fixture topic:", created, createErr)
@@ -47,21 +51,38 @@ func TestMaterialLogResumesFromCommittedPosition(t *testing.T) {
 	publish := func(partition int32, eventID, id string, version int64, removed bool) {
 		t.Helper()
 		event := activity.Event[activity.MaterialState]{
-			EventID: eventID, EventType: activity.MaterialPublished, SchemaVersion: 1, OccurredAt: time.Now(),
-			AggregateID: id, AggregateVersion: version, RevisionID: revisionID,
-			Payload: activity.MaterialState{Metadata: &activity.ResourceMetadata{
-				Title: "Published note", Type: "note", Format: "markdown", TopicIDs: []string{topicID},
-			}},
+			EventID:          eventID,
+			EventType:        activity.MaterialPublished,
+			SchemaVersion:    1,
+			OccurredAt:       time.Now(),
+			AggregateID:      id,
+			AggregateVersion: version,
+			RevisionID:       revisionID,
+			Payload: activity.MaterialState{
+				Metadata: &activity.ResourceMetadata{
+					Title:    "Published note",
+					Type:     "note",
+					Format:   "markdown",
+					TopicIDs: []string{topicID},
+				},
+			},
 		}
 		if removed {
 			event.EventType = activity.MaterialArchived
-			event.Payload = activity.MaterialState{Tombstone: true}
+			event.Payload = activity.MaterialState{
+				Tombstone: true,
+			}
 		}
 		raw, err := json.Marshal(event)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := broker.ProduceSync(ctx, &kgo.Record{Topic: topic, Key: []byte(id), Value: raw, Partition: partition}).FirstErr(); err != nil {
+		if err := broker.ProduceSync(ctx, &kgo.Record{
+			Topic:     topic,
+			Key:       []byte(id),
+			Value:     raw,
+			Partition: partition,
+		}).FirstErr(); err != nil {
 			t.Fatal("could not publish Kafka fixture:", err)
 		}
 	}
@@ -77,7 +98,10 @@ func TestMaterialLogResumesFromCommittedPosition(t *testing.T) {
 			return SnapshotPage{}, errInvalidPage
 		}
 
-		return SnapshotPage{Watermark: 5, Records: []Record{testProjectionRecord(resourceID, 5, topicID, Content)}}, nil
+		return SnapshotPage{
+			Watermark: 5,
+			Records:   []Record{testProjectionRecord(resourceID, 5, topicID, Content)},
+		}, nil
 	})
 	worker := NewContentWorker(store, source, stream, slog.Default())
 	if err := worker.start(ctx, readProgress(t, ctx, store, Content)); err != nil {
@@ -137,7 +161,10 @@ func TestMaterialLogResumesFromCommittedPosition(t *testing.T) {
 	}
 
 	expand := kmsg.NewPtrCreatePartitionsRequest()
-	expand.Topics = []kmsg.CreatePartitionsRequestTopic{{Topic: topic, Count: 3}}
+	expand.Topics = []kmsg.CreatePartitionsRequestTopic{{
+		Topic: topic,
+		Count: 3,
+	}}
 	changed, err := expand.RequestWith(ctx, broker)
 	if err != nil || len(changed.Topics) != 1 || changed.Topics[0].ErrorCode != 0 {
 		t.Fatal("could not expand fixture topic:", changed, err)
@@ -159,11 +186,23 @@ func TestMaterialFreshnessNeedsCaughtUpBrokerOffsets(t *testing.T) {
 	t.Parallel()
 
 	sample := time.Now()
-	log := MaterialLog{boundsAt: sample, bounds: materialBounds{id: "known", end: map[int32]int64{0: 10, 1: 5}}}
-	if stamp := log.VerifiedAt(KafkaPosition{TopicID: "known", Offsets: map[int32]int64{0: 10, 1: 4}}); !stamp.IsZero() {
+	log := MaterialLog{
+		boundsAt: sample,
+		bounds: materialBounds{
+			id:  "known",
+			end: map[int32]int64{0: 10, 1: 5},
+		},
+	}
+	if stamp := log.VerifiedAt(KafkaPosition{
+		TopicID: "known",
+		Offsets: map[int32]int64{0: 10, 1: 4},
+	}); !stamp.IsZero() {
 		t.Fatal("lagging partition counted as synchronized")
 	}
-	if stamp := log.VerifiedAt(KafkaPosition{TopicID: "known", Offsets: map[int32]int64{0: 10, 1: 5}}); !stamp.Equal(sample) {
+	if stamp := log.VerifiedAt(KafkaPosition{
+		TopicID: "known",
+		Offsets: map[int32]int64{0: 10, 1: 5},
+	}); !stamp.Equal(sample) {
 		t.Fatal("checkpoint changed the original broker observation time:", stamp)
 	}
 }
@@ -171,18 +210,37 @@ func TestMaterialFreshnessNeedsCaughtUpBrokerOffsets(t *testing.T) {
 func TestMaterialLogRejectsExpiredAndReplacedPositions(t *testing.T) {
 	t.Parallel()
 
-	bounds := materialBounds{id: "current", start: map[int32]int64{0: 5, 1: 0}, end: map[int32]int64{0: 10, 1: 1}}
+	bounds := materialBounds{
+		id:    "current",
+		start: map[int32]int64{0: 5, 1: 0},
+		end:   map[int32]int64{0: 10, 1: 1},
+	}
 	for _, pos := range []KafkaPosition{
-		{TopicID: "old", Offsets: map[int32]int64{0: 5, 1: 0}},
-		{TopicID: "current", Offsets: map[int32]int64{0: 4, 1: 0}},
-		{TopicID: "current", Offsets: map[int32]int64{0: 11, 1: 0}},
-		{TopicID: "current", Offsets: map[int32]int64{0: 5}},
+		{
+			TopicID: "old",
+			Offsets: map[int32]int64{0: 5, 1: 0},
+		},
+		{
+			TopicID: "current",
+			Offsets: map[int32]int64{0: 4, 1: 0},
+		},
+		{
+			TopicID: "current",
+			Offsets: map[int32]int64{0: 11, 1: 0},
+		},
+		{
+			TopicID: "current",
+			Offsets: map[int32]int64{0: 5},
+		},
 	} {
 		if bounds.contains(pos) {
 			t.Error("old material position accepted:", pos)
 		}
 	}
-	if !bounds.contains(KafkaPosition{TopicID: "current", Offsets: map[int32]int64{0: 5, 1: 1}}) {
+	if !bounds.contains(KafkaPosition{
+		TopicID: "current",
+		Offsets: map[int32]int64{0: 5, 1: 1},
+	}) {
 		t.Error("committed bounds rejected")
 	}
 }

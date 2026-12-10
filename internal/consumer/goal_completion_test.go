@@ -171,7 +171,10 @@ func TestPostgresGoalCompletionRollsBackAndReopensOnCorrection(t *testing.T) {
 	send(replacement, true)
 	step()
 	goalStore := learnergoals.NewPostgres(pool).WithCompletionChecks()
-	if err := goalStore.Delete(ctx, actor, goal, learnergoals.Write{RequestID: id(75), ExpectedVersion: 1}); err != nil {
+	if err := goalStore.Delete(ctx, actor, goal, learnergoals.Write{
+		RequestID:       id(75),
+		ExpectedVersion: 1,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	step()
@@ -240,7 +243,12 @@ func saveVerificationPlan(t testing.TB, pool *pgxpool.Pool, store *studyplans.Po
 	t.Helper()
 	ctx := t.Context()
 	input := studyplans.Generation{
-		Expected: studyplans.Expected{GoalVersion: 1, AvailabilityVersion: 1, PlanVersion: previous}, RequestID: request,
+		Expected: studyplans.Expected{
+			GoalVersion:         1,
+			AvailabilityVersion: 1,
+			PlanVersion:         previous,
+		},
+		RequestID: request,
 	}
 	source, _, err := store.Prepare(ctx, actor, goal, input)
 	if err != nil {
@@ -255,19 +263,41 @@ func saveVerificationPlan(t testing.TB, pool *pgxpool.Pool, store *studyplans.Po
 		t.Fatal(err)
 	}
 	plan := planner.LearningPlan{
-		Version: planner.LearningPlanVersion, RankingAlgorithm: ranking.AlgorithmVersion,
+		Version:          planner.LearningPlanVersion,
+		RankingAlgorithm: ranking.AlgorithmVersion,
 		RankingPolicy: ranking.Policy{
-			Version: "test-goal-ranking", TargetBPS: 8000, PrerequisiteMinBPS: 7000, UnknownGapBPS: 4000,
-			MediumDifficultyBPS: 5000, HardDifficultyBPS: 9000, Weights: ranking.Factors{Gap: 1},
+			Version:             "test-goal-ranking",
+			TargetBPS:           8000,
+			PrerequisiteMinBPS:  7000,
+			UnknownGapBPS:       4000,
+			MediumDifficultyBPS: 5000,
+			HardDifficultyBPS:   9000,
+			Weights: ranking.Factors{
+				Gap: 1,
+			},
 		},
-		Timezone: cal.Timezone, WeeklyMinutes: cal.WeeklyMinutes, HorizonLimited: cal.HorizonLimited,
+		Timezone:       cal.Timezone,
+		WeeklyMinutes:  cal.WeeklyMinutes,
+		HorizonLimited: cal.HorizonLimited,
 	}
 	for _, week := range cal.Weeks {
 		if week.CapacityMinutes >= 5 {
-			plan.Weeks = []planner.LearningWeek{{StudyWeek: week, PlannedMinutes: 5, Items: []planner.StudyItem{{
-				Ranked: ranking.Ranked{ResourceKey: ranking.ResourceKey{Kind: ranking.Practice, ID: check.TaskID, RevisionID: check.VersionID},
-					TopicID: topic, Minutes: 5}, Stage: planner.StudyCheck,
-			}}}}
+			plan.Weeks = []planner.LearningWeek{{
+				StudyWeek:      week,
+				PlannedMinutes: 5,
+				Items: []planner.StudyItem{{
+					Ranked: ranking.Ranked{
+						ResourceKey: ranking.ResourceKey{
+							Kind:       ranking.Practice,
+							ID:         check.TaskID,
+							RevisionID: check.VersionID,
+						},
+						TopicID: topic,
+						Minutes: 5,
+					},
+					Stage: planner.StudyCheck,
+				}},
+			}}
 
 			break
 		}
@@ -276,9 +306,15 @@ func saveVerificationPlan(t testing.TB, pool *pgxpool.Pool, store *studyplans.Po
 		t.Fatal("no week for independent assessment")
 	}
 	draft := studyplans.Draft{
-		Plan: plan, EvidenceWatermark: sha256.Sum256([]byte("goal completion test")),
-		EvidencePolicy: mastery.Policy{Revision: "test-goal-evidence", Algorithm: mastery.AlgorithmVersion, GapMaxBPS: 2500,
-			DemonstratedBPS: 8000, MinWeightedTasks: 1},
+		Plan:              plan,
+		EvidenceWatermark: sha256.Sum256([]byte("goal completion test")),
+		EvidencePolicy: mastery.Policy{
+			Revision:         "test-goal-evidence",
+			Algorithm:        mastery.AlgorithmVersion,
+			GapMaxBPS:        2500,
+			DemonstratedBPS:  8000,
+			MinWeightedTasks: 1,
+		},
 	}
 	if _, err := store.Save(ctx, actor, goal, input, source, draft); err != nil {
 		t.Fatal(err)
