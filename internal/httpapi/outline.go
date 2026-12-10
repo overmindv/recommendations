@@ -26,13 +26,13 @@ func outlineHandler(token string, engine *aiplan.Engine, catalog ResourceCatalog
 		var in aiplan.OutlineRequest
 		var extra any
 		if d.Decode(&in) != nil || d.Decode(&extra) != io.EOF {
-			writeJSON(w, 400, publicError{codeInvalidArgument, "Invalid input"})
+			writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 			return
 		}
 		out, err := engine.Outline(r.Context(), in, r.Header.Get("X-User-ID"))
 		if err != nil {
-			writeJSON(w, 400, publicError{codeInvalidArgument, "Invalid input"})
+			writeJSON(w, 400, publicError{codeInvalidArgument, invalidInputMessage})
 
 			return
 		}
@@ -54,7 +54,7 @@ func outlineHandler(token string, engine *aiplan.Engine, catalog ResourceCatalog
 		w.Header().Set("Cache-Control", noStoreCache)
 		w.Header().Set("Content-Type", jsonContentType)
 		if !authorized(r, token, expected) {
-			writeJSON(w, 403, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, 403, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}

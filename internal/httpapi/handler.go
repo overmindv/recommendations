@@ -51,7 +51,7 @@ func newHandler(token string, engine *aiplan.Engine, catalog ResourceCatalog) ht
 		w.Header().Set("Cache-Control", noStoreCache)
 		w.Header().Set("Content-Type", jsonContentType)
 		if !authorized(r, token, expected) {
-			writeJSON(w, http.StatusForbidden, publicError{"PERMISSION_DENIED", "Permission denied"})
+			writeJSON(w, http.StatusForbidden, publicError{codePermissionDenied, permissionDeniedMessage})
 
 			return
 		}
@@ -71,7 +71,7 @@ func authorized(r *http.Request, token string, expected [32]byte) bool {
 func preview(w http.ResponseWriter, r *http.Request, engine *aiplan.Engine, catalog ResourceCatalog) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != jsonContentType {
-		writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, "Expected application/json"})
+		writeJSON(w, http.StatusUnsupportedMediaType, publicError{codeInvalidArgument, expectedJSONMessage})
 
 		return
 	}
@@ -91,40 +91,40 @@ func preview(w http.ResponseWriter, r *http.Request, engine *aiplan.Engine, cata
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, publicError{codeInvalidArgument, "Request too large"})
+			writeJSON(w, http.StatusRequestEntityTooLarge, publicError{codeInvalidArgument, requestTooLargeMessage})
 		} else {
-			writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid practice plan request"})
+			writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, invalidPracticePlanMessage})
 		}
 
 		return
 	}
 	if catalog != nil {
 		if validationErr := planner.Validate(input); validationErr != nil {
-			writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid practice plan request"})
+			writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, invalidPracticePlanMessage})
 
 			return
 		}
 		input.Tasks, err = catalog.PracticeTasks(r.Context(), input.Tasks)
 		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+			writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 			return
 		}
 	}
 	plan, err := engine.Build(r.Context(), input, r.Header.Get("X-User-ID"))
 	if errors.Is(err, planner.ErrInvalidInput) {
-		writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, "Invalid practice plan request"})
+		writeJSON(w, http.StatusBadRequest, publicError{codeInvalidArgument, invalidPracticePlanMessage})
 
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 		return
 	}
 	if catalog != nil {
 		if err := confirmPlan(r.Context(), catalog, plan); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, publicError{"SERVICE_UNAVAILABLE", "Service unavailable"})
+			writeJSON(w, http.StatusServiceUnavailable, publicError{codeServiceUnavailable, serviceUnavailableMessage})
 
 			return
 		}
