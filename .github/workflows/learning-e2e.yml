@@ -10,5 +10,5 @@ jobs:
   journeys:
     uses: overmindv/tests/.github/workflows/e2e.yml@583f6851b4845c5736677ed30267da0216eb6867
     with:
-      tests_ref: 583f6851b4845c5736677ed30267da0216eb6867
+      tests_ref: 3afc1acc35d8c5eefb1307f4221a1992d1d0ac61
       target_repo: recommendations
